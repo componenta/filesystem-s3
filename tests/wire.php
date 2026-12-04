@@ -5,6 +5,8 @@ require __DIR__ . '/../vendor/autoload.php';
 use Aws\S3\S3Client;
 use Componenta\Filesystem\S3\{S3Config,S3Filesystem};
 use GuzzleHttp\Promise\FulfilledPromise;
+use GuzzleHttp\Promise\PromiseInterface;
+use GuzzleHttp\Promise\RejectedPromise;
 use GuzzleHttp\Psr7\Response;
 use GuzzleHttp\Psr7\NoSeekStream;
 use GuzzleHttp\Psr7\Utils;
@@ -32,10 +34,20 @@ $responses = [
     new Response(200,['ETag'=>'"test"','x-amz-checksum-crc32'=>$crc]),
 ];
 $requests = [];
-$handler = static function(RequestInterface $request, array $options) use (&$responses,&$requests): FulfilledPromise {
+$handler = static function(RequestInterface $request, array $options) use (&$responses,&$requests): PromiseInterface {
     $requests[] = $request;
     if ($responses === []) throw new RuntimeException('Unexpected HTTP request.');
-    return new FulfilledPromise(array_shift($responses));
+    $response = array_shift($responses);
+    // AWS's Guzzle HTTP handler rejects HTTP client/server errors with an
+    // error array; WrappedHttpHandler then parses them into AwsException.
+    if ($response->getStatusCode() >= 400) {
+        return new RejectedPromise([
+            'exception' => new RuntimeException('Synthetic HTTP error '.$response->getStatusCode()),
+            'response' => $response,
+            'connection_error' => false,
+        ]);
+    }
+    return new FulfilledPromise($response);
 };
 $client = new S3Client([
     'version'=>'2006-03-01','region'=>'us-east-1','endpoint'=>'https://s3.example.test',
