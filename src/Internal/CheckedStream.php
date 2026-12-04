@@ -25,6 +25,7 @@ final class CheckedStream implements StreamInterface
     // independent position/EOF state. An active stream is an ownership handle.
     private function __clone() {}
     public function __serialize(): array { throw new \LogicException('A live S3 response stream cannot be serialized.'); }
+    /** @param array<mixed> $data */
     public function __unserialize(array $data): void { throw new \LogicException('A live S3 response stream cannot be unserialized.'); }
     public function __toString(): string
     {

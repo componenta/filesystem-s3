@@ -43,6 +43,7 @@ final class UploadBuffer
             yield substr($content, $offset, $partBytes);
         }
     }
+    /** @phpstan-impure Stream EOF may change after a read. */
     private static function eof(StreamInterface $stream): bool
     {
         try { return $stream->eof(); } catch (\Throwable $e) { throw new WriteException('Unable to check upload input EOF.', previous: $e); }

@@ -361,7 +361,10 @@ final readonly class Backend
         self::etag($result);
         self::verifyChecksum($result, $checksum);
     }
-    /** @param array{Key: string, UploadId: string} $base @param list<array{ETag: string, PartNumber: int, ChecksumCRC32: string}> $uploaded */
+    /**
+     * @param array{Key: string, UploadId: string} $base
+     * @param list<array{ETag: string, PartNumber: int, ChecksumCRC32: string}> $uploaded
+     */
     private function uploadPart(array $base, int $number, string $part, array &$uploaded): void
     {
         if ($number > 10000) throw new WriteException('Multipart part limit exceeded.');

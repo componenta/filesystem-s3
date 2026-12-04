@@ -10,13 +10,19 @@ use Psr\Http\Message\StreamInterface;
 /** @internal */
 final class ReadBuffer
 {
-    /** @param callable(): StreamInterface $open @return \Generator<int, string> */
+    /**
+     * @param callable(): StreamInterface $open
+     * @return \Generator<int, string>
+     */
     public static function chunks(callable $open, int $chunkBytes, ?int $maxBytes): \Generator
     {
         self::validateLimits($chunkBytes, $maxBytes);
         yield from self::owned($open, static fn (StreamInterface $stream): iterable => self::rawChunks($stream, $chunkBytes, $maxBytes));
     }
-    /** @param callable(): StreamInterface $open @return \Generator<int, string> */
+    /**
+     * @param callable(): StreamInterface $open
+     * @return \Generator<int, string>
+     */
     public static function readLines(callable $open, int $maxLineBytes, ?int $maxBytes): \Generator
     {
         self::validateLimits($maxLineBytes, $maxBytes);
@@ -28,7 +34,11 @@ final class ReadBuffer
     {
         if ($chunkBytes < 1 || ($maxBytes !== null && $maxBytes < 0)) throw new \InvalidArgumentException('Invalid read limits.');
     }
-    /** @param callable(): StreamInterface $open @param callable(StreamInterface): iterable<string> $consume @return \Generator<int, string> */
+    /**
+     * @param callable(): StreamInterface $open
+     * @param callable(StreamInterface): iterable<int, string> $consume
+     * @return \Generator<int, string>
+     */
     private static function owned(callable $open, callable $consume): \Generator
     {
         $stream = $open();
@@ -39,6 +49,11 @@ final class ReadBuffer
             try { $stream->close(); } catch (\Throwable $e) { throw new ReadCleanupException($e, $failure); }
         }
     }
+    /** @phpstan-impure Stream EOF may change after a read. */
+    private static function eof(StreamInterface $stream): bool
+    {
+        return $stream->eof();
+    }
     /** @return \Generator<int, string> */
     private static function rawChunks(StreamInterface $stream, int $chunkBytes, ?int $maxBytes): \Generator
     {
@@ -46,7 +61,7 @@ final class ReadBuffer
         if ($maxBytes !== null && $size !== null && $size > $maxBytes) throw new SizeLimitExceededException('S3 object exceeds read limit.');
         $total = 0;
         $buffer = '';
-        while (!$stream->eof()) {
+        while (!self::eof($stream)) {
             $length = min(65536, $chunkBytes - strlen($buffer));
             if ($maxBytes !== null) {
                 $remaining = $maxBytes - $total;
@@ -54,7 +69,7 @@ final class ReadBuffer
             }
             $bytes = $stream->read($length);
             $count = strlen($bytes);
-            if ($count === 0 && $stream->eof()) break;
+            if ($count === 0 && self::eof($stream)) break;
             if ($count === 0 || $count > $length) throw new ReadException('Invalid response stream progress.');
             if ($maxBytes !== null && $count > $maxBytes - $total) throw new SizeLimitExceededException('S3 object exceeds read limit.');
             $total += $count;
@@ -63,7 +78,10 @@ final class ReadBuffer
         }
         if ($buffer !== '') yield $buffer;
     }
-    /** @param iterable<string> $chunks @return \Generator<int, string> */
+    /**
+     * @param iterable<string> $chunks
+     * @return \Generator<int, string>
+     */
     public static function lines(iterable $chunks, int $maxLineBytes): \Generator
     {
         if ($maxLineBytes < 1) throw new \InvalidArgumentException('Invalid line limit.');
