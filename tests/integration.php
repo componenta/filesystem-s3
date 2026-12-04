@@ -2,7 +2,7 @@
 declare(strict_types=1);
 require __DIR__ . '/../vendor/autoload.php';
 use Aws\S3\S3Client;
-use Componenta\Filesystem\S3\{S3Config,S3Filesystem};
+use Componenta\Filesystem\S3\{S3Config,S3Filesystem,S3ListingEncoding};
 use Componenta\Filesystem\{DirectoryTraversalMode, DirectoryTraversalOrder, FileReadMode};
 use Componenta\Filesystem\Exception\{DirectoryNotEmptyException, SizeLimitExceededException};
 use GuzzleHttp\Psr7\Utils;
@@ -13,7 +13,12 @@ $options = ['region'=>getenv('AWS_REGION') ?: 'us-east-1', 'version'=>'latest', 
 if ($endpoint) $options += ['endpoint'=>$endpoint, 'use_path_style_endpoint'=>true];
 $client = new S3Client($options);
 $prefix = 'componenta-tests-' . bin2hex(random_bytes(16));
-$fs = new S3Filesystem($client, new S3Config($bucket, $prefix, pageSize: 1));
+$listingEncoding = match (getenv('S3_TEST_LISTING_ENCODING') ?: 'percent') {
+    'percent' => S3ListingEncoding::PercentEncoded,
+    'form' => S3ListingEncoding::FormEncoded,
+    default => throw new InvalidArgumentException('Invalid S3_TEST_LISTING_ENCODING.'),
+};
+$fs = new S3Filesystem($client, new S3Config($bucket, $prefix, pageSize: 1, listingEncoding:$listingEncoding));
 $dir = $fs->directory('dir');
 $file = $dir->file('x%2F-å.bin');
 $large = $dir->file('large');
@@ -124,7 +129,7 @@ try {
     check(array_map(static fn($entry) => $entry->name, iterator_to_array($fs->root->getIterator(), false)) === ['dir']);
     check(iterator_to_array($fs->root->getIterator()->withLimit(0),false) === []);
     foreach ([2,1000] as $pageSize) {
-        $otherView = new S3Filesystem($client, new S3Config($bucket, $prefix, pageSize:$pageSize));
+        $otherView = new S3Filesystem($client, new S3Config($bucket, $prefix, pageSize:$pageSize, listingEncoding:$listingEncoding));
         $names = array_map(static fn($entry) => $entry->name, iterator_to_array($otherView->directory('dir')->getIterator(),false));
         sort($names,SORT_STRING);
         check($names === $actualNames);
@@ -182,7 +187,7 @@ try {
         return $paths;
     };
     foreach ([1,2,1000] as $pageSize) {
-        $view=new S3Filesystem($client,new S3Config($bucket,$prefix,pageSize:$pageSize));
+        $view=new S3Filesystem($client,new S3Config($bucket,$prefix,pageSize:$pageSize, listingEncoding:$listingEncoding));
         $iter=$view->root->getIterator();
         check($collect($iter)===$expectedDirect);
         $recursive=$iter->withMode(DirectoryTraversalMode::Recursive);

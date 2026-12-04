@@ -800,3 +800,53 @@ try {
 equal($raw->closeCalls,1);
 equal(count($handler),0);
 echo "Rejected non-GET response ownership regression tests passed\n";
+
+ 
+// Distinguish literal plus, space and percent escapes. Do not select
+// a decoding profile heuristically from the current prefix or server header.
+foreach ([\Componenta\Filesystem\S3\S3ListingEncoding::PercentEncoded,\Componenta\Filesystem\S3\S3ListingEncoding::FormEncoded] as $encoding) {
+    $encode = $encoding===\Componenta\Filesystem\S3\S3ListingEncoding::FormEncoded ? urlencode(...) : rawurlencode(...);
+    $names=['a b','a%20b','a+b','å','ж'];
+    sort($names,SORT_STRING);
+    $items=array_map(static fn(string $name): array=>['Key'=>$encode($name),'Size'=>0],$names);
+    $config=new S3Config('test-bucket',listingEncoding:$encoding);
+    [$fs,$handler]=mock([page($items)],$config);
+    equal(paths($fs->root->getIterator(),true),$names);
+    equal(count($handler),0);
+    $dir='a +%';
+    $prefix=$dir.'/';
+    $rootPage=page([], [['Prefix'=>$encode($prefix)]]);
+    $rootPage['Prefix']='';
+    $probe=page([['Key'=>$encode($prefix),'Size'=>0]]);
+    $probe['Prefix']=$encode($prefix);
+    [$fs,$handler]=mock([$rootPage,$probe],$config);
+    equal(paths($fs->root->getIterator()),[$dir]);
+    equal(count($handler),0);
+
+    // All encoded listing fields use the same explicit profile, including
+    // the marker-only workaround's echoed StartAfter on a later page.
+    $config=new S3Config('test-bucket',$dir,pageSize:1,listingEncoding:$encoding);
+    $marker=page([['Key'=>$encode($prefix),'Size'=>0]]);
+    $marker['Prefix']=$encode($prefix);
+    $child=page([['Key'=>$encode($prefix.'child +%'),'Size'=>0]]);
+    $child['StartAfter']=$encode($prefix);
+    [$fs,$handler]=mock([$marker,$child],$config);
+    equal(paths($fs->root->getIterator()),['child +%']);
+    equal($handler->getLastCommand()['StartAfter'],$prefix);
+    equal(count($handler),0);
+}
+foreach (['a+b','a%2','a%GG','a%FF'] as $bad) {
+    [$fs,$handler]=mock([page([['Key'=>$bad,'Size'=>0]])]);
+    throws(ReadException::class,fn()=>paths($fs->root->getIterator()));
+    equal(count($handler),0);
+}
+foreach (['a%2','a%GG','a%FF'] as $bad) {
+    [$fs,$handler]=mock([page([['Key'=>$bad,'Size'=>0]])],new S3Config('test-bucket',listingEncoding:\Componenta\Filesystem\S3\S3ListingEncoding::FormEncoded));
+    throws(ReadException::class,fn()=>paths($fs->root->getIterator()));
+    equal(count($handler),0);
+}
+// Even form mode may not alias two different encoded keys to one path.
+[$fs,$handler]=mock([page([['Key'=>'a+b','Size'=>0],['Key'=>'a%20b','Size'=>0]])],new S3Config('test-bucket',listingEncoding:\Componenta\Filesystem\S3\S3ListingEncoding::FormEncoded));
+throws(ReadException::class,fn()=>paths($fs->root->getIterator()));
+equal(count($handler),0);
+echo "Explicit listing encoding and literal-key collision tests passed\n";

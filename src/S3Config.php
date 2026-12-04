@@ -15,6 +15,7 @@ final readonly class S3Config
         public int $partBytes = 8 * 1024 * 1024,
         public int $maxUploadBytes = 512 * 1024 * 1024,
         public int $pageSize = 1000,
+        public S3ListingEncoding $listingEncoding = S3ListingEncoding::PercentEncoded,
     ) {
         if (PHP_INT_SIZE !== 8 || preg_match('/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/D', $bucket) !== 1
             || str_contains($bucket, '..') || preg_match('/^[0-9]{1,3}(?:\.[0-9]{1,3}){3}$/D', $bucket) === 1) {

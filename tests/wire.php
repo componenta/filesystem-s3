@@ -234,3 +234,17 @@ foreach (['HEAD','LIST','PUT'] as $operation) {
     checkWire($responses===[] && count($requests)===($operation==='PUT'?2:1),'Unexpected rejected request count.');
 }
 echo "Rejected non-GET HTTP body cleanup tests passed\n";
+
+ 
+// Real SDK XML parsing preserves the raw LIST field bytes. Only the adapter
+// applies the explicitly selected decoding, exactly once.
+$responses=[listing('', '<Contents><Key>a+b</Key><Size>1</Size></Contents><Contents><Key>a%2520b</Key><Size>1</Size></Contents><Contents><Key>a%2Bb</Key><Size>1</Size></Contents>',1000,true)];
+$requests=[];
+$formFs=new S3Filesystem($client,new S3Config('test-bucket',listingEncoding:\Componenta\Filesystem\S3\S3ListingEncoding::FormEncoded));
+checkWire(array_map(static fn($entry)=>$entry->name,iterator_to_array($formFs->root->getIterator(),false))===['a b','a%20b','a+b'],'Form-encoded XML keys aliased.');
+checkWire($responses===[] && count($requests)===1,'Unexpected form-encoded listing requests.');
+$responses=[listing('', '<Contents><Key>a+b</Key><Size>1</Size></Contents>',1000,true)];
+$requests=[];
+try { iterator_to_array($fs->root->getIterator(),false); throw new RuntimeException('Ambiguous plus was accepted in strict mode.'); }
+catch (\Componenta\Filesystem\Exception\ReadException) { checkWire(count($requests)===1,'Ambiguous encoding caused extra requests.'); }
+echo "SDK wire listing encoding profile tests passed\n";
