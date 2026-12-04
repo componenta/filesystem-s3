@@ -4,7 +4,7 @@ require __DIR__ . '/../vendor/autoload.php';
 use Aws\S3\S3Client;
 use Componenta\Filesystem\S3\{S3Config,S3Filesystem};
 use Componenta\Filesystem\FileReadMode;
-use Componenta\Filesystem\Exception\SizeLimitExceededException;
+use Componenta\Filesystem\Exception\{DirectoryNotEmptyException, SizeLimitExceededException};
 use GuzzleHttp\Psr7\Utils;
 $bucket = getenv('S3_TEST_BUCKET');
 if (!$bucket) throw new RuntimeException('Set S3_TEST_BUCKET to a disposable general-purpose bucket.');
@@ -108,6 +108,21 @@ try {
     }
     check(array_map(static fn($entry) => $entry->name, iterator_to_array($fs->root->getIterator(), false)) === ['dir']);
     check(iterator_to_array($fs->root->getIterator()->withLimit(0),false) === []);
+    foreach ([2,1000] as $pageSize) {
+        $otherView = new S3Filesystem($client, new S3Config($bucket, $prefix, pageSize:$pageSize));
+        $names = array_map(static fn($entry) => $entry->name, iterator_to_array($otherView->directory('dir')->getIterator(),false));
+        sort($names,SORT_STRING);
+        check($names === $actualNames);
+    }
+    // A falsely terminal marker-only page must not permit destructive cleanup.
+    try {
+        $dir->delete();
+        throw new RuntimeException('Nonempty directory was accepted for deletion.');
+    } catch (DirectoryNotEmptyException) {}
+    check($dir->exists());
+    check($client->headObject(['Bucket'=>$bucket,'Key'=>$prefix.'/dir/'])['ContentLength']===0);
+    check($file->read() === "abc\x00def\n");
+    check(hash('sha256',$large->read())===hash('sha256',$content));
     $file->delete();
     $large->delete();
     $dir->delete();
