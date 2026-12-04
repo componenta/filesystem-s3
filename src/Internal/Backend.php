@@ -179,8 +179,21 @@ final readonly class Backend
         if ($range !== null) $args['Range'] = $range;
         try { $result = $this->request('GetObject', $args); }
         catch (AwsException $e) {
-            if ($e->getStatusCode() === 404 && $e->getAwsErrorCode() === 'NoSuchKey') throw new EntryNotFoundException('S3 object not found.', previous: $e);
-            throw new ReadException('S3 GET failed.', previous: $e);
+            $failure = $e->getStatusCode() === 404 && $e->getAwsErrorCode() === 'NoSuchKey'
+                ? new EntryNotFoundException('S3 object not found.', previous: $e)
+                : new ReadException('S3 GET failed.', previous: $e);
+            // SDK middleware can reject an already parsed result (e.g. HTTP 301).
+            // Its exception then retains the owned GET body. Close it even
+            // though execute() did not return normally.
+            $rejectedResult = $e->getResult();
+            if ($rejectedResult instanceof ResultInterface) {
+                $rejectedBody = $rejectedResult['Body'];
+                if ($rejectedBody instanceof StreamInterface) {
+                    try { $rejectedBody->close(); }
+                    catch (\Throwable $cleanup) { throw new ReadCleanupException($cleanup, $failure); }
+                }
+            }
+            throw $failure;
         } catch (\Exception $e) { throw new ReadException('S3 GET failed.', previous: $e); }
         $body = $result['Body'];
         if (!$body instanceof StreamInterface) throw new ReadException('S3 response contains no readable stream.');

@@ -374,6 +374,20 @@ foreach ([201,202,204,206,301,404,500,'200'] as $status) {
     throws(WriteException::class,fn()=> $fs->file('foo')->write('abc'));
     equal(count($handler),0);
 }
+// PermanentRedirectMiddleware rejects a parsed result before execute() returns.
+// If closing the body attached to its exception also fails, preserve both errors.
+$body = new FaultStream(Utils::streamFor('abc'), failClose: true);
+[$fs,$handler] = mock([head(3),page(),new Result(['Body'=>$body,'ContentLength'=>3,'@metadata'=>['statusCode'=>301]])]);
+try {
+    $fs->file('foo')->read();
+    throw new RuntimeException('Redirect with failed stream cleanup was accepted.');
+} catch (\Componenta\Filesystem\Exception\ReadCleanupException $e) {
+    equal($e->readFailure instanceof ReadException,true);
+    equal($e->readFailure->getPrevious() instanceof \Aws\S3\Exception\PermanentRedirectException,true);
+    equal($body->closeCalls,1);
+}
+equal(count($handler),0);
+
 // Do not lose a known multipart upload ID when initiation metadata is invalid.
 [$fs,$handler] = mock([page(),new Result(['UploadId'=>'recoverable','@metadata'=>['statusCode'=>202]]),new Result(['@metadata'=>['statusCode'=>204]])]);
 throws(WriteException::class,fn()=> $fs->file('big')->write($part.'x'));
