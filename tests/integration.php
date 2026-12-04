@@ -205,7 +205,19 @@ try {
                     $args['StartAfter']=$prefix.'/';
                 } else break;
             }
-            throw new RuntimeException('Unexpected root listing: '.json_encode(['pageSize'=>$pageSize,'actual'=>$actual,'expected'=>$expectedDirect,'rawPages'=>$diagnostic],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));
+            $probes=[];
+            foreach ([
+                'delimiter-2'=>['Delimiter'=>'/','MaxKeys'=>2],
+                'delimiter-1000'=>['Delimiter'=>'/','MaxKeys'=>1000],
+                'delimiter-after-group'=>['Delimiter'=>'/','MaxKeys'=>1,'StartAfter'=>$prefix.'/mix+% space/'],
+                'delimiter-after-group-upper-bound'=>['Delimiter'=>'/','MaxKeys'=>1,'StartAfter'=>$prefix.'/mix+% space0'],
+                'flat-1000'=>['MaxKeys'=>1000],
+                'flat-after-group'=>['MaxKeys'=>1000,'StartAfter'=>$prefix.'/mix+% space/'],
+            ] as $label=>$opts) {
+                $p=$client->listObjectsV2(['Bucket'=>$bucket,'Prefix'=>$prefix.'/','EncodingType'=>'url']+$opts);
+                $probes[$label]=['keys'=>array_column($p['Contents']??[],'Key'),'prefixes'=>array_column($p['CommonPrefixes']??[],'Prefix'),'truncated'=>$p['IsTruncated'],'count'=>$p['KeyCount']];
+            }
+            throw new RuntimeException('Unexpected root listing: '.json_encode(['pageSize'=>$pageSize,'actual'=>$actual,'expected'=>$expectedDirect,'rawPages'=>$diagnostic,'probes'=>$probes],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));
         }
         $recursive=$iter->withMode(DirectoryTraversalMode::Recursive);
         check($collect($recursive)===$expectedAll);
