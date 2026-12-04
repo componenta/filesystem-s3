@@ -29,6 +29,7 @@ $treeFiles = [
     'mix+% space/sub?/x#%.txt'=>"a\x00b\n",
     'mix+% space/one +.txt'=>'one',
     'mix+% space.txt'=>'adjacent file',
+    'mix+% space0'=>'exact upper-bound file',
     'a+b.txt'=>'literal plus',
     'a b.txt'=>'literal space',
     'a%20b.txt'=>'literal percent',

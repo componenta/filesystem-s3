@@ -83,6 +83,7 @@ final readonly class Backend
         if ($delimiter) $args['Delimiter'] = '/';
         $tokens = [];
         $previousKey = null;
+        $previousWasGroup = false;
         do {
             $page = $this->read('ListObjectsV2', $args);
             $truncated = $page['IsTruncated'];
@@ -153,7 +154,11 @@ final readonly class Backend
                 if ($lastKey === null || strcmp($key, $lastKey) > 0) $lastKey = $key;
             }
             $after = $previousKey;
+            $afterGroup = $previousWasGroup;
             $previousKey = $lastKey;
+            if ($objects !== [] || $directories !== []) {
+                $previousWasGroup = in_array($lastKey, $directories, true);
+            }
             if ($truncated) {
                 if ($objects === [] && $directories === []) throw new ReadException('Truncated S3 page contains no entries.');
                 $token = $page['NextContinuationToken'];
@@ -167,11 +172,30 @@ final readonly class Backend
                 // A server can incorrectly end an opaque continuation with an
                 // empty page while later keys still exist. Recheck once from
                 // the last verified lexical boundary using StartAfter. Never
-                // treat the unconfirmed empty interval as complete. A second
-                // empty page (with StartAfter, not a token) ends the listing.
+                // treat the unconfirmed empty interval as complete. Some
+                // servers also fail with a grouped-prefix StartAfter; the
+                // next branch handles that case without dropping any key.
                 unset($args['ContinuationToken']);
                 $args['StartAfter'] = $after;
                 $truncated = true;
+                continue;
+            } elseif ($objects === [] && $directories === [] && $after !== null
+                && $afterGroup && ($args['StartAfter'] ?? null) === $after) {
+                // All descendants of a grouped prefix ending in '/' precede
+                // the same prefix with its final byte advanced to '0'.
+                // StartAfter is exclusive, so independently observe the exact
+                // boundary object before skipping to that cursor. It is an
+                // ordinary possible sibling, not a sentinel we may discard.
+                $boundary = substr($after, 0, -1) . '0';
+                $head = $this->head($boundary);
+                $previousKey = $boundary;
+                $previousWasGroup = false;
+                $args['StartAfter'] = $boundary;
+                $truncated = true;
+                if ($head !== null) {
+                    yield ['objects' => [['key' => $boundary, 'size' => self::contentLength($head)]],
+                        'prefixes' => [], 'after' => $after, 'through' => $boundary, 'truncated' => true];
+                }
                 continue;
             } elseif ($delimiter && $limit === 1 && $prefix !== '' && $after === null
                 && $directories === [] && count($objects) === 1 && $objects[0]['key'] === $prefix) {

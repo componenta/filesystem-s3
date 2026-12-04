@@ -893,3 +893,48 @@ equal(count($handler),0);
 throws(ReadException::class,fn()=>paths($fs->root->getIterator()));
 equal(count($handler),0);
 echo "Empty continuation page lexical recheck regression tests passed\n";
+
+ 
+// MinIO may also return empty when StartAfter is the grouped slash prefix.
+// Advance to its lexical upper bound, but do not drop a real file there.
+foreach ([false,true] as $boundaryExists) {
+    $responses=[
+        page([], [['Prefix'=>'a%2F']],truncated:true,token:'next'),
+        page([['Key'=>'a%2Fchild','Size'=>1]]),
+        page(), // Terminal continuation response.
+        page(), // Broken StartAfter=a/ response.
+    ];
+    if ($boundaryExists) {
+        $responses[]=head(1);
+        $responses[]=page(); // Opposite-kind probe for emitted boundary file.
+    } else {
+        $responses[]=awsError('HeadObject',404,'NotFound');
+        $responses[]=page(); // HEAD absence confirmation.
+    }
+    $responses[]=static function($command): Result {
+        equal($command['StartAfter'],'a0');
+        equal(isset($command['ContinuationToken']),false);
+        return page([['Key'=>'z','Size'=>1]]);
+    };
+    [$fs,$handler]=mock($responses);
+    equal(paths($fs->root->getIterator(),true),$boundaryExists?['a','a0','z']:['a','z']);
+    equal(count($handler),0);
+}
+// A directory at the exact upper-bound name still participates in
+// ordinary opposite-kind collision checks.
+[$fs,$handler]=mock([
+    page([], [['Prefix'=>'a%2F']],truncated:true,token:'next'),
+    page([['Key'=>'a%2Fchild','Size'=>1]]),page(),page(),head(1),
+    page([['Key'=>'a0%2Fchild','Size'=>1]]),
+]);
+throws(EntryTypeMismatchException::class,fn()=>paths($fs->root->getIterator()));
+equal(count($handler),0);
+// Even on recovery, never accept a page returning keys at or before the cursor.
+[$fs,$handler]=mock([
+    page([], [['Prefix'=>'a%2F']],truncated:true,token:'next'),
+    page([['Key'=>'a%2Fchild','Size'=>1]]),page(),page(),
+    awsError('HeadObject',404,'NotFound'),page(),page([['Key'=>'a0','Size'=>1]]),
+]);
+throws(ReadException::class,fn()=>paths($fs->root->getIterator()));
+equal(count($handler),0);
+echo "Grouped-prefix lexical upper-bound recovery tests passed\n";
