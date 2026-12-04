@@ -189,7 +189,24 @@ try {
     foreach ([1,2,1000] as $pageSize) {
         $view=new S3Filesystem($client,new S3Config($bucket,$prefix,pageSize:$pageSize, listingEncoding:$listingEncoding));
         $iter=$view->root->getIterator();
-        check($collect($iter)===$expectedDirect);
+        $actual=$collect($iter);
+        if ($actual!==$expectedDirect) {
+            $args=['Bucket'=>$bucket,'Prefix'=>$prefix.'/','Delimiter'=>'/','EncodingType'=>'url','MaxKeys'=>$pageSize];
+            $diagnostic=[];
+            for ($i=0;$i<32;++$i) {
+                $page=$client->listObjectsV2($args);
+                $diagnostic[]=['keys'=>array_column($page['Contents']??[],'Key'),
+                    'prefixes'=>array_column($page['CommonPrefixes']??[],'Prefix'),
+                    'truncated'=>$page['IsTruncated'],'count'=>$page['KeyCount']];
+                if ($page['IsTruncated'] && is_string($page['NextContinuationToken']) && $page['NextContinuationToken']!=='') {
+                    $args['ContinuationToken']=$page['NextContinuationToken'];
+                    unset($args['StartAfter']);
+                } elseif ($i===0 && $pageSize===1 && count($page['Contents']??[])===1) {
+                    $args['StartAfter']=$prefix.'/';
+                } else break;
+            }
+            throw new RuntimeException('Unexpected root listing: '.json_encode(['pageSize'=>$pageSize,'actual'=>$actual,'expected'=>$expectedDirect,'rawPages'=>$diagnostic],JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE));
+        }
         $recursive=$iter->withMode(DirectoryTraversalMode::Recursive);
         check($collect($recursive)===$expectedAll);
         check($collect($recursive->files())===$expectedFiles);
