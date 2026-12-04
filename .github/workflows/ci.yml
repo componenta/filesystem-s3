@@ -30,3 +30,6 @@ jobs:
       - run: composer audit --no-interaction
       - run: find src tests -name '*.php' -print0 | xargs -0 -n1 php -l
       - run: composer test
+      - name: Static analysis (maximum level)
+        if: matrix.php == '8.4' && matrix.sdk == 'latest'
+        run: composer analyse
