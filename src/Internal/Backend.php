@@ -163,6 +163,16 @@ final readonly class Backend
                 unset($args['StartAfter']);
             } elseif ($page['NextContinuationToken'] !== null) {
                 throw new ReadException('Non-truncated S3 page returned a continuation token.');
+            } elseif ($objects === [] && $directories === [] && $after !== null && isset($args['ContinuationToken'])) {
+                // A server can incorrectly end an opaque continuation with an
+                // empty page while later keys still exist. Recheck once from
+                // the last verified lexical boundary using StartAfter. Never
+                // treat the unconfirmed empty interval as complete. A second
+                // empty page (with StartAfter, not a token) ends the listing.
+                unset($args['ContinuationToken']);
+                $args['StartAfter'] = $after;
+                $truncated = true;
+                continue;
             } elseif ($delimiter && $limit === 1 && $prefix !== '' && $after === null
                 && $directories === [] && count($objects) === 1 && $objects[0]['key'] === $prefix) {
                 // Some compatible servers optimize MaxKeys=1 and an exact

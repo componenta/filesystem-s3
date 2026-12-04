@@ -850,3 +850,46 @@ foreach (['a%2','a%GG','a%FF'] as $bad) {
 throws(ReadException::class,fn()=>paths($fs->root->getIterator()));
 equal(count($handler),0);
 echo "Explicit listing encoding and literal-key collision tests passed\n";
+
+ 
+// Do not accept an empty final continuation page as a complete interval
+// until a fresh lexical-boundary request confirms it.
+[$fs,$handler]=mock([
+    page([['Key'=>'a','Size'=>1]],truncated:true,token:'next'),page(),
+    page(), // Broken continuation response.
+    static function($command): Result {
+        equal(isset($command['ContinuationToken']),false);
+        equal($command['StartAfter'],'a');
+        $result=page([['Key'=>'z','Size'=>1]]);
+        $result['StartAfter']='a';
+        return $result;
+    },
+]);
+equal(paths($fs->root->getIterator(),true),['a','z']);
+equal(count($handler),0);
+// Recheck must also work after a grouped prefix without repeating it.
+[$fs,$handler]=mock([
+    page([], [['Prefix'=>'a%2F']],truncated:true,token:'next'),
+    page([['Key'=>'a%2Fchild','Size'=>1]]),
+    page(),
+    static function($command): Result {
+        equal(isset($command['ContinuationToken']),false);
+        equal($command['StartAfter'],'a/');
+        return page([['Key'=>'z','Size'=>1]]);
+    },
+]);
+equal(paths($fs->root->getIterator(),true),['a','z']);
+equal(count($handler),0);
+// A genuinely empty continuation and an empty lexical recheck terminate.
+[$fs,$handler]=mock([page([['Key'=>'a','Size'=>1]],truncated:true,token:'next'),page(),page(),page()]);
+equal(paths($fs->root->getIterator()),['a']);
+equal(count($handler),0);
+// A provider repeating the last prefix must fail, not silently duplicate it.
+[$fs,$handler]=mock([
+    page([], [['Prefix'=>'a%2F']],truncated:true,token:'next'),
+    page([['Key'=>'a%2Fchild','Size'=>1]]),
+    page(),page([], [['Prefix'=>'a%2F']]),
+]);
+throws(ReadException::class,fn()=>paths($fs->root->getIterator()));
+equal(count($handler),0);
+echo "Empty continuation page lexical recheck regression tests passed\n";
