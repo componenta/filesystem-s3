@@ -24,7 +24,10 @@
       "@php tests/run.php",
       "@php tests/wire.php"
     ],
-    "test:integration": "@php tests/integration.php",
+    "test:integration": [
+      "@php tests/integration.php",
+      "@php tests/provider-listing.php"
+    ],
     "analyse": "@php vendor/bin/phpstan analyse src --level=max --no-progress --memory-limit=512M"
   },
   "require-dev": {

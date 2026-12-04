@@ -4,12 +4,14 @@ on:
     paths:
       - 'src/**'
       - 'tests/integration.php'
+      - 'tests/provider-listing.php'
       - 'composer.json'
       - '.github/workflows/provider.yml'
   pull_request:
     paths:
       - 'src/**'
       - 'tests/integration.php'
+      - 'tests/provider-listing.php'
       - 'composer.json'
       - '.github/workflows/provider.yml'
   workflow_dispatch:
