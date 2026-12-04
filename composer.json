@@ -6,7 +6,7 @@
   "require": {
     "php": "^8.4",
     "componenta/filesystem": "^1.0",
-    "aws/aws-sdk-php": "^3.340",
+    "aws/aws-sdk-php": "^3.371.4",
     "psr/http-message": "^2.0"
   },
   "autoload": {
