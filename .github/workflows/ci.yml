@@ -1,0 +1,30 @@
+name: CI
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        php: ['8.4', '8.5']
+        sdk: ['minimum', 'latest']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          tools: composer:v2
+          coverage: none
+      - name: Pin reviewed development core
+        run: |
+          git clone https://github.com/componenta/filesystem.git .ci/filesystem
+          git -C .ci/filesystem checkout --detach d9cad7446597a301579299b76ff5f6ba3a69a6bd
+          composer config repositories.filesystem '{"type":"path","url":".ci/filesystem","options":{"versions":{"componenta/filesystem":"1.0.x-dev"},"symlink":false}}'
+          composer require 'componenta/filesystem:1.0.x-dev' --no-update
+      - name: Pin minimum supported SDK
+        if: matrix.sdk == 'minimum'
+        run: composer require 'aws/aws-sdk-php:3.340.0' --no-update
+      - run: composer install --no-interaction --prefer-dist
+      - run: find src tests -name '*.php' -print0 | xargs -0 -n1 php -l
+      - run: composer test

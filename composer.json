@@ -1,0 +1,33 @@
+{
+  "name": "componenta/filesystem-s3",
+  "description": "S3 object storage adapter for Componenta Filesystem",
+  "type": "library",
+  "license": "MIT",
+  "require": {
+    "php": "^8.4",
+    "componenta/filesystem": "^1.0",
+    "aws/aws-sdk-php": "^3.340",
+    "psr/http-message": "^2.0"
+  },
+  "autoload": {
+    "psr-4": {
+      "Componenta\\Filesystem\\S3\\": "src/"
+    }
+  },
+  "extra": {
+    "branch-alias": {
+      "dev-main": "1.0.x-dev"
+    }
+  },
+  "scripts": {
+    "test": [
+      "@php tests/run.php",
+      "@php tests/wire.php"
+    ],
+    "test:integration": "@php tests/integration.php"
+  },
+  "require-dev": {
+    "guzzlehttp/promises": "^2.0",
+    "guzzlehttp/psr7": "^2.7"
+  }
+}
