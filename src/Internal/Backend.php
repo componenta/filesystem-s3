@@ -11,6 +11,7 @@ use Componenta\Filesystem\Exception\ReadException;
 use Componenta\Filesystem\Exception\SizeLimitExceededException;
 use Componenta\Filesystem\Exception\WriteException;
 use Componenta\Filesystem\S3\Exception\MultipartCleanupException;
+use Componenta\Filesystem\S3\Exception\WriteResponseCleanupException;
 use Componenta\Filesystem\S3\S3Config;
 use Psr\Http\Message\StreamInterface;
 
@@ -28,6 +29,7 @@ final readonly class Backend
     public function read(string $operation, array $args): ResultInterface
     {
         try { $result = $this->request($operation, $args); }
+        catch (AwsException $e) { throw self::readFailure($e, new ReadException('S3 read operation failed: ' . $operation, previous: $e)); }
         catch (\Exception $e) { throw new ReadException('S3 read operation failed: ' . $operation, previous: $e); }
         if (self::status($result) !== 200) throw new ReadException('Unexpected S3 read response status: ' . $operation);
         return $result;
@@ -36,6 +38,7 @@ final readonly class Backend
     public function write(string $operation, array $args): ResultInterface
     {
         try { $result = $this->request($operation, $args); }
+        catch (AwsException $e) { throw self::writeFailure($e, $operation); }
         catch (\Exception $e) { throw new WriteException('S3 write operation failed: ' . $operation, previous: $e); }
         $status = self::status($result);
         if ($status !== 200 && !($status === 204 && in_array($operation, ['DeleteObject', 'AbortMultipartUpload'], true))) {
@@ -47,6 +50,10 @@ final readonly class Backend
     {
         try { $head = $this->request('HeadObject', ['Key' => $key]); }
         catch (AwsException $e) {
+            $failure = new ReadException('S3 HEAD failed.', previous: $e);
+            $withCleanup = self::readFailure($e, $failure);
+            // Do not interpret absence if releasing the error response failed.
+            if ($withCleanup !== $failure) throw $withCleanup;
             if ($e->getStatusCode() === 404 && in_array($e->getAwsErrorCode(), [null, '', 'NotFound', 'NoSuchKey', '404'], true)) {
                 // HEAD can return a generic 404, including when a bucket vanished.
                 foreach ($this->pages($key, false, 1) as $page) {
@@ -58,7 +65,7 @@ final readonly class Backend
                 }
                 return null;
             }
-            throw new ReadException('S3 HEAD failed.', previous: $e);
+            throw $failure;
         } catch (\Exception $e) { throw new ReadException('S3 HEAD failed.', previous: $e); }
         if (self::status($head) !== 200) throw new ReadException('Unexpected S3 HEAD response status.');
         self::contentLength($head);
@@ -226,20 +233,7 @@ final readonly class Backend
             $failure = $e->getStatusCode() === 404 && $e->getAwsErrorCode() === 'NoSuchKey'
                 ? new EntryNotFoundException('S3 object not found.', previous: $e)
                 : new ReadException('S3 GET failed.', previous: $e);
-            // A rejected GET may retain a parsed result, the raw HTTP error
-            // response, or both. These bodies are adapter-owned even though
-            // execute() did not return normally. Close each distinct stream
-            // once and preserve all cleanup failures along with the read error.
-            $rejectedResult = $e->getResult();
-            $resultBody = $rejectedResult instanceof ResultInterface ? $rejectedResult['Body'] : null;
-            $responseBody = $e->getResponse()?->getBody();
-            if ($responseBody === $resultBody) $responseBody = null;
-            foreach ([$resultBody, $responseBody] as $rejectedBody) {
-                if (!$rejectedBody instanceof StreamInterface) continue;
-                try { $rejectedBody->close(); }
-                catch (\Throwable $cleanup) { $failure = new ReadCleanupException($cleanup, $failure); }
-            }
-            throw $failure;
+            throw self::readFailure($e, $failure);
         } catch (\Exception $e) { throw new ReadException('S3 GET failed.', previous: $e); }
         $body = $result['Body'];
         if (!$body instanceof StreamInterface) throw new ReadException('S3 response contains no readable stream.');
@@ -261,6 +255,41 @@ final readonly class Backend
             try { $body->close(); } catch (\Throwable $cleanup) { throw new ReadCleanupException($cleanup, $failure); }
             throw $failure;
         }
+    }
+    /**
+     * SDK exceptions may retain a parsed result, the raw HTTP error response,
+     * or both. Release each distinct owned body once, including buffered
+     * error bodies from non-streaming requests.
+     * @return list<\Throwable>
+     */
+    private static function closeRejectedBodies(AwsException $error): array
+    {
+        $result = $error->getResult();
+        $resultBody = $result instanceof ResultInterface ? $result['Body'] : null;
+        $responseBody = $error->getResponse()?->getBody();
+        if ($responseBody === $resultBody) $responseBody = null;
+        $failures = [];
+        foreach ([$resultBody, $responseBody] as $body) {
+            if (!$body instanceof StreamInterface) continue;
+            try { $body->close(); }
+            catch (\Throwable $cleanup) { $failures[] = $cleanup; }
+        }
+        return $failures;
+    }
+    private static function readFailure(AwsException $error, \Throwable $failure): \Throwable
+    {
+        foreach (self::closeRejectedBodies($error) as $cleanup) {
+            $failure = new ReadCleanupException($cleanup, $failure);
+        }
+        return $failure;
+    }
+    private static function writeFailure(AwsException $error, string $operation): \Throwable
+    {
+        $failure = new WriteException('S3 write operation failed: ' . $operation, previous: $error);
+        foreach (self::closeRejectedBodies($error) as $cleanup) {
+            $failure = new WriteResponseCleanupException($operation, $failure, $cleanup);
+        }
+        return $failure;
     }
     /** Full-object CRC32 can be validated incrementally; a composite checksum cannot. */
     private static function fullObjectCrc32(ResultInterface $result): ?string
@@ -312,6 +341,7 @@ final readonly class Backend
             return;
         }
         try { $created = $this->request('CreateMultipartUpload', ['Key' => $key, 'ChecksumAlgorithm' => 'CRC32', 'ChecksumType' => 'FULL_OBJECT']); }
+        catch (AwsException $e) { throw self::writeFailure($e, 'CreateMultipartUpload'); }
         catch (\Exception $e) { throw new WriteException('S3 write operation failed: CreateMultipartUpload', previous: $e); }
         $id = $created['UploadId'];
         if (!is_string($id) || $id === '') throw new WriteException('S3 did not return a multipart upload ID.');

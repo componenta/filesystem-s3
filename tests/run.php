@@ -694,3 +694,109 @@ equal(count($handler),0);
 equal($handler->getLastCommand()->getName(),'ListObjectsV2');
 equal($handler->getLastCommand()['StartAfter'],'dir/');
 echo "Exact-prefix marker pagination regression tests passed\n";
+
+ 
+// The SDK retains error response bodies for all operations, not only GET.
+// Test at the adapter boundary, including the 404 absence recheck.
+foreach ([403,404] as $status) {
+    foreach ([false,true] as $failClose) {
+        $body=new FaultStream(Utils::streamFor('head error'),failClose:$failClose);
+        $error=new AwsException('HEAD error',new Command('HeadObject'),[
+            'code'=>$status===404?'NotFound':'AccessDenied',
+            'response'=>new Response($status,[],$body),
+        ]);
+        $responses=[$error];
+        if ($status===404 && !$failClose) array_push($responses,page(),page());
+        [$fs,$handler]=mock($responses);
+        if ($failClose) {
+            try {
+                $fs->file('foo')->exists();
+                throw new RuntimeException('HEAD cleanup failure was accepted.');
+            } catch (\Componenta\Filesystem\Exception\ReadCleanupException $e) {
+                equal($e->readFailure instanceof ReadException,true);
+                equal($e->readFailure->getPrevious(),$error);
+                equal($e->getPrevious()->getMessage(),'injected close');
+            }
+        } elseif ($status===404) {
+            equal($fs->file('foo')->exists(),false);
+        } else {
+            throws(ReadException::class,fn()=> $fs->file('foo')->exists());
+        }
+        equal($body->closeCalls,1);
+        equal($body->isReadable(),false);
+        equal(count($handler),0);
+    }
+}
+foreach ([false,true] as $failClose) {
+    $body=new FaultStream(Utils::streamFor('list error'),failClose:$failClose);
+    $error=new AwsException('LIST error',new Command('ListObjectsV2'),[
+        'code'=>'AccessDenied','response'=>new Response(403,[],$body),
+    ]);
+    [$fs,$handler]=mock([$error]);
+    throws($failClose?\Componenta\Filesystem\Exception\ReadCleanupException::class:ReadException::class,
+        fn()=> paths($fs->root->getIterator()));
+    equal($body->closeCalls,1);
+    equal(count($handler),0);
+}
+foreach (['PutObject','DeleteObject','UploadPart','CompleteMultipartUpload','AbortMultipartUpload'] as $operation) {
+    foreach ([false,true] as $failClose) {
+        $body=new FaultStream(Utils::streamFor('write error'),failClose:$failClose);
+        $error=new AwsException('Write error',new Command($operation),[
+            'code'=>'AccessDenied','response'=>new Response(403,[],$body),
+            'result'=>new Result(['Body'=>$body]),
+        ]);
+        [$fs,$handler]=mock([$error]);
+        // Use the SDK boundary directly, with valid operation-specific inputs.
+        $args=match($operation) {
+            'PutObject'=>['Key'=>'foo','Body'=>'x'],
+            'DeleteObject'=>['Key'=>'foo'],
+            'UploadPart'=>['Key'=>'foo','UploadId'=>'u','PartNumber'=>1,'Body'=>'x'],
+            'CompleteMultipartUpload'=>['Key'=>'foo','UploadId'=>'u','MultipartUpload'=>['Parts'=>[['ETag'=>'etag','PartNumber'=>1]]]],
+            'AbortMultipartUpload'=>['Key'=>'foo','UploadId'=>'u'],
+        };
+        try {
+            $fs->backend()->write($operation,$args);
+            throw new RuntimeException('Rejected write was accepted.');
+        } catch (\Componenta\Filesystem\S3\Exception\WriteResponseCleanupException $e) {
+            equal($failClose,true);
+            equal($e->operation,$operation);
+            equal($e->operationFailure instanceof WriteException,true);
+            equal($e->operationFailure->getPrevious(),$error);
+            equal($e->getPrevious()->getMessage(),'injected close');
+        } catch (WriteException $e) {
+            equal($failClose,false);
+            equal($e->getPrevious(),$error);
+        }
+        equal($body->closeCalls,1);
+        equal($body->isReadable(),false);
+        equal(count($handler),0);
+    }
+}
+// Multipart initiation uses its own request path; it must also clean the
+// error body without attempting to abort an unknown upload ID.
+$raw=new FaultStream(Utils::streamFor('creation error'),failClose:true);
+$error=new AwsException('Create error',new Command('CreateMultipartUpload'),[
+    'code'=>'AccessDenied','response'=>new Response(403,[],$raw),
+]);
+[$fs,$handler]=mock([page(),$error]);
+throws(\Componenta\Filesystem\S3\Exception\WriteResponseCleanupException::class,fn()=> $fs->file('big')->write($part.'x'));
+equal($raw->closeCalls,1);
+equal(count($handler),0);
+// A NoSuchUpload HTTP response plus failed local cleanup is not silently
+// swallowed by the multipart recovery path.
+$raw=new FaultStream(Utils::streamFor('no upload'),failClose:true);
+$error=new AwsException('Missing upload',new Command('AbortMultipartUpload'),[
+    'code'=>'NoSuchUpload','response'=>new Response(404,[],$raw),
+]);
+[$fs,$handler]=mock([page(),new Result(['UploadId'=>'u']),new Result(),$error]);
+try {
+    $fs->file('big')->write($part.'x');
+    throw new RuntimeException('Failed abort response cleanup was accepted.');
+} catch (\Componenta\Filesystem\S3\Exception\MultipartCleanupException $e) {
+    equal($e->uploadFailure instanceof WriteException,true);
+    equal($e->getPrevious() instanceof \Componenta\Filesystem\S3\Exception\WriteResponseCleanupException,true);
+    equal($e->getPrevious()->operationFailure->getPrevious(),$error);
+}
+equal($raw->closeCalls,1);
+equal(count($handler),0);
+echo "Rejected non-GET response ownership regression tests passed\n";

@@ -14,6 +14,6 @@ final class MultipartCleanupException extends \RuntimeException implements Files
         public readonly string $uploadId,
     )
     {
-        parent::__construct('Multipart upload failed and abort was not confirmed.', previous: $cleanupFailure);
+        parent::__construct('Multipart upload failed and abort or its response cleanup failed.', previous: $cleanupFailure);
     }
 }

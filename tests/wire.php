@@ -212,3 +212,25 @@ checkWire($fs->file('range')->readRange(3,1)==='','EOF after concurrent shrink w
 checkWire(!$rawError->isReadable(),'Rejected HTTP range body was not closed.');
 checkWire($responses===[] && count($requests)===5,'Unexpected range recheck request count.');
 echo "Rejected HTTP GET body cleanup tests passed\n";
+
+ 
+// Real SDK error parsing retains raw bodies on HEAD, LIST and PUT as well.
+foreach (['HEAD','LIST','PUT'] as $operation) {
+    $errorBody=Utils::streamFor('<Error><Code>AccessDenied</Code><Message>Denied</Message></Error>');
+    $responses=$operation==='PUT'?[listing('denied%2F')]:[];
+    $responses[]=new Response(403,['Content-Type'=>'application/xml'],$errorBody);
+    $requests=[];
+    try {
+        match($operation) {
+            'HEAD'=>$fs->file('denied')->exists(),
+            'LIST'=>iterator_to_array($fs->root->getIterator(),false),
+            'PUT'=>$fs->file('denied')->write('abc'),
+        };
+        throw new RuntimeException('Rejected request accepted.');
+    } catch (\Componenta\Filesystem\Exception\FilesystemExceptionInterface $e) {
+        checkWire($e->getPrevious() instanceof \Aws\Exception\AwsException,'Lost original SDK error.');
+        checkWire(!$errorBody->isReadable(),'Rejected HTTP response body was not closed.');
+    }
+    checkWire($responses===[] && count($requests)===($operation==='PUT'?2:1),'Unexpected rejected request count.');
+}
+echo "Rejected non-GET HTTP body cleanup tests passed\n";
