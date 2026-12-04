@@ -93,7 +93,10 @@ final readonly class Backend
             if (array_key_exists('MaxKeys', $data) && $data['MaxKeys'] !== $limit) {
                 throw new ReadException('S3 returned an unexpected listing limit.');
             }
-            if (array_key_exists('StartAfter', $data)) throw new ReadException('S3 returned an unrequested start-after key.');
+            if (array_key_exists('StartAfter', $data)
+                && (!isset($args['StartAfter']) || self::decodeKey($data['StartAfter']) !== $args['StartAfter'])) {
+                throw new ReadException('S3 returned an unexpected start-after key.');
+            }
             if (array_key_exists('ContinuationToken', $data) && (!is_string($data['ContinuationToken']) || $data['ContinuationToken'] === '' || $data['ContinuationToken'] !== ($args['ContinuationToken'] ?? null))) {
                 throw new ReadException('S3 returned an unexpected continuation token.');
             }
@@ -149,8 +152,19 @@ final readonly class Backend
                 if (!is_string($token) || $token === '' || isset($tokens[$token])) throw new ReadException('S3 continuation token did not advance.');
                 $tokens[$token] = true;
                 $args['ContinuationToken'] = $token;
+                unset($args['StartAfter']);
             } elseif ($page['NextContinuationToken'] !== null) {
                 throw new ReadException('Non-truncated S3 page returned a continuation token.');
+            } elseif ($delimiter && $limit === 1 && $prefix !== '' && $after === null
+                && $directories === [] && count($objects) === 1 && $objects[0]['key'] === $prefix) {
+                // Some compatible servers optimize MaxKeys=1 and an exact
+                // Prefix hit into a HEAD, incorrectly reporting a final page.
+                // An exact directory marker is not evidence that no children
+                // exist. Resume strictly after it, retaining all ordering and
+                // response validation. Non-delimited existence probes need
+                // only the first entry and must not perform this extra LIST.
+                $args['StartAfter'] = $prefix;
+                $truncated = true;
             }
             yield ['objects' => $objects, 'prefixes' => $directories, 'after' => $after, 'through' => $lastKey, 'truncated' => $truncated];
         } while ($truncated);

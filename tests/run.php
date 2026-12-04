@@ -13,10 +13,10 @@ use Componenta\Filesystem\S3\{S3Config, S3Filesystem};
 use GuzzleHttp\Psr7\Utils;
 use GuzzleHttp\Psr7\Response;
 
-function mock(array $responses): array {
+function mock(array $responses, ?S3Config $config = null): array {
     $handler = new MockHandler($responses);
     $client = new S3Client(['version' => '2006-03-01', 'region' => 'us-east-1', 'credentials' => ['key'=>'test', 'secret'=>'test'], 'handler' => $handler, 'retries' => 0, 'response_checksum_validation' => 'when_required']);
-    return [new S3Filesystem($client, new S3Config('test-bucket')), $handler];
+    return [new S3Filesystem($client, $config ?? new S3Config('test-bucket')), $handler];
 }
 function page(array $contents = [], array $prefixes = [], bool $truncated = false, ?string $token = null): Result {
     return new Result(['Name'=>'test-bucket', 'KeyCount'=>count($contents)+count($prefixes), 'EncodingType'=>'url', 'IsTruncated'=>$truncated, 'Contents'=>$contents, 'CommonPrefixes'=>$prefixes, 'NextContinuationToken'=>$token]);
@@ -445,6 +445,12 @@ function nestedModel(int $pageSize): array {
         }
         uksort($group,static fn($a,$b)=>strcmp((string)$a,(string)$b));
         $offset=isset($command['ContinuationToken'])?(int)substr($command['ContinuationToken'],2):0;
+        if (isset($command['StartAfter']) && !isset($command['ContinuationToken'])) {
+            foreach (array_keys($group) as $key) {
+                if (strcmp((string)$key,$command['StartAfter'])>0) break;
+                ++$offset;
+            }
+        }
         $slice=array_slice($group,$offset,$command['MaxKeys'],true);
         $contents=[];$prefixes=[];
         foreach ($slice as $key=>$size) {
@@ -456,6 +462,7 @@ function nestedModel(int $pageSize): array {
         $result['Prefix']=rawurlencode($prefix); $result['MaxKeys']=$command['MaxKeys'];
         if ($delimiter!==null) $result['Delimiter']=rawurlencode($delimiter);
         if (isset($command['ContinuationToken'])) $result['ContinuationToken']=$command['ContinuationToken'];
+        if (isset($command['StartAfter'])) $result['StartAfter']=rawurlencode($command['StartAfter']);
         return $result;
     };
     $handler=new MockHandler(array_fill(0,1000,$service));
@@ -630,3 +637,60 @@ foreach ([false,true] as $failClose) {
     equal(count($handler),0);
 }
 echo "Rejected GET raw response and cleanup regression tests passed\n";
+
+ 
+// MinIO's exact-prefix fast path can report a terminal marker-only page
+// at MaxKeys=1 even when children exist. Resume after the marker, never
+// treating it as proof of emptiness or accepting a repeated marker.
+$config = new S3Config('test-bucket','tenant',pageSize:1);
+$marker = page([['Key'=>'tenant%2F','Size'=>0]]);
+$first = page([['Key'=>'tenant%2Fa','Size'=>1]],truncated:true,token:'next');
+$first['StartAfter']='tenant%2F';
+$last = page([['Key'=>'tenant%2Fb','Size'=>1]]);
+$last['ContinuationToken']='next';
+[$fs,$handler] = mock([
+    $marker,
+    static function($command) use ($first): Result {
+        equal($command['StartAfter'],'tenant/');
+        equal($command['MaxKeys'],1);
+        equal(isset($command['ContinuationToken']),false);
+        return $first;
+    },
+    page(), // Opposite-kind probe outside the first child's covered interval.
+    static function($command) use ($last): Result {
+        equal(isset($command['StartAfter']),false);
+        equal($command['ContinuationToken'],'next');
+        return $last;
+    },
+],$config);
+equal(paths($fs->root->getIterator(),true),['a','b']);
+equal(count($handler),0);
+
+// Empty directory still returns no children after an actual follow-up.
+// A bad echo, nonadvancing key or nonempty marker fails closed.
+$emptyAfter=page(); $emptyAfter['StartAfter']='tenant%2F';
+[$fs,$handler]=mock([$marker,$emptyAfter],$config);
+equal(paths($fs->root->getIterator()),[]);
+equal(count($handler),0);
+$badEcho=page(); $badEcho['StartAfter']='other%2F';
+foreach ([$marker,$badEcho] as $bad) {
+    [$fs,$handler]=mock([$marker,$bad],$config);
+    throws(ReadException::class,fn()=>paths($fs->root->getIterator()));
+    equal(count($handler),0);
+}
+[$fs,$handler]=mock([page([['Key'=>'tenant%2F','Size'=>1]])],$config);
+throws(InvalidOperationException::class,fn()=>paths($fs->root->getIterator()));
+equal(count($handler),0);
+
+// An explicit marker with hidden children must never permit directory deletion.
+$config = new S3Config('test-bucket',pageSize:1);
+$dirMarker = page([['Key'=>'dir%2F','Size'=>0]]);
+[$fs,$handler]=mock([
+    awsError('HeadObject',404,'NotFound'),$dirMarker,$dirMarker,$dirMarker,
+    page([['Key'=>'dir%2Fchild','Size'=>1]]),
+],$config);
+throws(\Componenta\Filesystem\Exception\DirectoryNotEmptyException::class,fn()=> $fs->directory('dir')->delete());
+equal(count($handler),0);
+equal($handler->getLastCommand()->getName(),'ListObjectsV2');
+equal($handler->getLastCommand()['StartAfter'],'dir/');
+echo "Exact-prefix marker pagination regression tests passed\n";
