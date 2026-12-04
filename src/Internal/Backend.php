@@ -212,16 +212,18 @@ final readonly class Backend
             $failure = $e->getStatusCode() === 404 && $e->getAwsErrorCode() === 'NoSuchKey'
                 ? new EntryNotFoundException('S3 object not found.', previous: $e)
                 : new ReadException('S3 GET failed.', previous: $e);
-            // SDK middleware can reject an already parsed result (e.g. HTTP 301).
-            // Its exception then retains the owned GET body. Close it even
-            // though execute() did not return normally.
+            // A rejected GET may retain a parsed result, the raw HTTP error
+            // response, or both. These bodies are adapter-owned even though
+            // execute() did not return normally. Close each distinct stream
+            // once and preserve all cleanup failures along with the read error.
             $rejectedResult = $e->getResult();
-            if ($rejectedResult instanceof ResultInterface) {
-                $rejectedBody = $rejectedResult['Body'];
-                if ($rejectedBody instanceof StreamInterface) {
-                    try { $rejectedBody->close(); }
-                    catch (\Throwable $cleanup) { throw new ReadCleanupException($cleanup, $failure); }
-                }
+            $resultBody = $rejectedResult instanceof ResultInterface ? $rejectedResult['Body'] : null;
+            $responseBody = $e->getResponse()?->getBody();
+            if ($responseBody === $resultBody) $responseBody = null;
+            foreach ([$resultBody, $responseBody] as $rejectedBody) {
+                if (!$rejectedBody instanceof StreamInterface) continue;
+                try { $rejectedBody->close(); }
+                catch (\Throwable $cleanup) { $failure = new ReadCleanupException($cleanup, $failure); }
             }
             throw $failure;
         } catch (\Exception $e) { throw new ReadException('S3 GET failed.', previous: $e); }

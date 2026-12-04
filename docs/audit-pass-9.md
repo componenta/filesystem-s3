@@ -1,0 +1,5 @@
+# Audit pass 9 — rejected GET ownership and provider verification
+
+Reviewed the complete production source at `7a75b8fafa0edc458a8b02b77a629c78680de534`; the [baseline workflow](https://github.com/componenta/filesystem-s3/actions/runs/47359790330) was successful. The prior GET cleanup fix covered parsed SDK results retained by exceptions but not raw HTTP responses retained by `AwsException::getResponse()`. The latter may carry an open body on HTTP failures, including the 416 path which can return empty data after a fresh HEAD observation. The adapter now closes both distinct bodies exactly once and chains all cleanup errors with the primary exception. Tests exercise raw-only, aliased and distinct bodies, dual cleanup failure, 416 success and cleanup failure, and the real SDK HTTP error parser. No range recheck is performed after a cleanup failure.
+
+Provider compatibility and stable publication are separate gates; a successful SDK wire test alone does not establish a real provider result. No changes were made to the core or other adapters.

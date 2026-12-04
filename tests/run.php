@@ -577,3 +577,56 @@ foreach (['bad','1e3','9223372036854775808','2','3, 3'] as $raw) {
     equal(count($handler),0);
 }
 echo "SDK decimal size and raw framing regression tests passed\n";
+
+ 
+// AWS HTTP exceptions can retain a raw response body, a parsed result body,
+// or both. Release owned resources even when no successful Result is returned.
+foreach (['raw','shared','distinct','both-fail'] as $scenario) {
+    $raw = new FaultStream(Utils::streamFor('error'), failClose: $scenario === 'both-fail');
+    $parsed = match ($scenario) {
+        'raw' => null,
+        'shared' => $raw,
+        default => new FaultStream(Utils::streamFor('parsed'), failClose: $scenario === 'both-fail'),
+    };
+    $error = new AwsException('Forbidden', new Command('GetObject'), [
+        'code' => 'AccessDenied',
+        'response' => new Response(403, [], $raw),
+        'result' => $parsed === null ? null : new Result(['Body'=>$parsed]),
+    ]);
+    [$fs,$handler] = mock([head(3),page(),$error]);
+    try {
+        $fs->file('foo')->read();
+        throw new RuntimeException('Rejected GET was accepted.');
+    } catch (\Componenta\Filesystem\Exception\ReadCleanupException $e) {
+        equal($scenario,'both-fail');
+        equal($e->getPrevious()->getMessage(),'injected close');
+        equal($e->readFailure instanceof \Componenta\Filesystem\Exception\ReadCleanupException,true);
+        equal($e->readFailure->getPrevious()->getMessage(),'injected close');
+        equal($e->readFailure->readFailure instanceof ReadException,true);
+        equal($e->readFailure->readFailure->getPrevious(),$error);
+    } catch (ReadException $e) {
+        equal($scenario !== 'both-fail',true);
+        equal($e->getPrevious(),$error);
+    }
+    equal($raw->closeCalls,1);
+    equal($raw->isReadable(),false);
+    if ($parsed !== null) { equal($parsed->closeCalls,1); equal($parsed->isReadable(),false); }
+    equal(count($handler),0);
+}
+foreach ([false,true] as $failClose) {
+    $raw = new FaultStream(Utils::streamFor('range error'), failClose: $failClose);
+    $error = new AwsException('Invalid range',new Command('GetObject'),[
+        'code'=>'InvalidRange','response'=>new Response(416,[],$raw),
+    ]);
+    $responses = [head(4),page(),$error];
+    if (!$failClose) array_push($responses,head(3),page());
+    [$fs,$handler] = mock($responses);
+    if ($failClose) {
+        throws(\Componenta\Filesystem\Exception\ReadCleanupException::class,fn()=> $fs->file('foo')->readRange(3,1));
+    } else {
+        equal($fs->file('foo')->readRange(3,1),'');
+    }
+    equal($raw->closeCalls,1);
+    equal(count($handler),0);
+}
+echo "Rejected GET raw response and cleanup regression tests passed\n";

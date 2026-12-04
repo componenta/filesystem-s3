@@ -185,3 +185,30 @@ $requests=[];
 try { $fs->file('bad')->exists(); throw new RuntimeException('Malformed HEAD Content-Length accepted.'); }
 catch (\Componenta\Filesystem\Exception\ReadException) { checkWire(count($requests)===1,'Malformed HEAD permitted further requests.'); }
 echo "SDK wire decimal size and framing tests passed\n";
+
+ 
+// Exercise the real SDK's HTTP rejection parser, including a GET response
+// body that survives in the AwsException rather than in a successful Result.
+$rawError = Utils::streamFor('<Error><Code>AccessDenied</Code><Message>Denied</Message></Error>');
+$responses=[
+    new Response(200,['Content-Length'=>'3']),listing('denied%2F'),
+    new Response(403,['Content-Type'=>'application/xml'],$rawError),
+];
+$requests=[];
+try { $fs->file('denied')->read(); throw new RuntimeException('Forbidden GET accepted.'); }
+catch (\Componenta\Filesystem\Exception\ReadException $e) {
+    checkWire($e->getPrevious() instanceof \Aws\Exception\AwsException,'Lost original SDK error.');
+    checkWire(!$rawError->isReadable(),'Rejected HTTP GET body was not closed.');
+}
+checkWire($responses===[] && count($requests)===3,'Unexpected forbidden GET request count.');
+$rawError = Utils::streamFor('<Error><Code>InvalidRange</Code><Message>Range invalid</Message></Error>');
+$responses=[
+    new Response(200,['Content-Length'=>'4']),listing('range%2F'),
+    new Response(416,['Content-Type'=>'application/xml'],$rawError),
+    new Response(200,['Content-Length'=>'3']),listing('range%2F'),
+];
+$requests=[];
+checkWire($fs->file('range')->readRange(3,1)==='','EOF after concurrent shrink was not confirmed.');
+checkWire(!$rawError->isReadable(),'Rejected HTTP range body was not closed.');
+checkWire($responses===[] && count($requests)===5,'Unexpected range recheck request count.');
+echo "Rejected HTTP GET body cleanup tests passed\n";
