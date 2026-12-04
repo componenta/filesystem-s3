@@ -85,8 +85,28 @@ try {
         check($signed->getStatusCode() === 200);
         check($signed->getBody()->getContents() === "abc\x00def\n");
     } finally { $signed->getBody()->close(); }
-    check(count(iterator_to_array($dir->getIterator(), false)) === 2);
-    check(count(iterator_to_array($fs->root->getIterator(), false)) === 1);
+    // Verify names, not merely counts. On failure expose the provider's raw
+    // parsed pagination, limited to this disposable test prefix.
+    $actualNames = array_map(static fn($entry) => $entry->name, iterator_to_array($dir->getIterator(), false));
+    sort($actualNames, SORT_STRING);
+    if ($actualNames !== ['large', 'x%2F-å.bin']) {
+        $listingArgs = ['Bucket'=>$bucket,'Prefix'=>$prefix.'/dir/','Delimiter'=>'/','EncodingType'=>'url','MaxKeys'=>1];
+        $pages = [];
+        for ($i=0; $i<8; ++$i) {
+            $page = $client->listObjectsV2($listingArgs);
+            $pages[] = [
+                'keys'=>array_column($page['Contents'] ?? [], 'Key'),
+                'prefixes'=>array_column($page['CommonPrefixes'] ?? [], 'Prefix'),
+                'count'=>$page['KeyCount'],
+                'truncated'=>$page['IsTruncated'],
+                'tokenPresent'=>is_string($page['NextContinuationToken']) && $page['NextContinuationToken'] !== '',
+            ];
+            if (!$page['IsTruncated'] || !is_string($page['NextContinuationToken']) || $page['NextContinuationToken'] === '') break;
+            $listingArgs['ContinuationToken'] = $page['NextContinuationToken'];
+        }
+        throw new RuntimeException('Unexpected directory children: '.json_encode(['actual'=>$actualNames,'pages'=>$pages], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
+    }
+    check(array_map(static fn($entry) => $entry->name, iterator_to_array($fs->root->getIterator(), false)) === ['dir']);
     check(iterator_to_array($fs->root->getIterator()->withLimit(0),false) === []);
     $file->delete();
     $large->delete();
