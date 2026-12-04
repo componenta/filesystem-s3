@@ -3,7 +3,7 @@ declare(strict_types=1);
 require __DIR__ . '/../vendor/autoload.php';
 use Aws\S3\S3Client;
 use Componenta\Filesystem\S3\{S3Config,S3Filesystem};
-use Componenta\Filesystem\FileReadMode;
+use Componenta\Filesystem\{DirectoryTraversalMode, DirectoryTraversalOrder, FileReadMode};
 use Componenta\Filesystem\Exception\{DirectoryNotEmptyException, SizeLimitExceededException};
 use GuzzleHttp\Psr7\Utils;
 $bucket = getenv('S3_TEST_BUCKET');
@@ -19,6 +19,21 @@ $file = $dir->file('x%2F-å.bin');
 $large = $dir->file('large');
 function check(bool $ok): void { if (!$ok) throw new RuntimeException('S3 integration assertion failed.'); }
 $testFailure = null;
+$treeDirectories = ['mix+% space','mix+% space/empty','mix+% space/sub?'];
+$treeFiles = [
+    'mix+% space/sub?/x#%.txt'=>"a\x00b\n",
+    'mix+% space/one +.txt'=>'one',
+    'mix+% space.txt'=>'adjacent file',
+    'a+b.txt'=>'literal plus',
+    'a b.txt'=>'literal space',
+    'a%20b.txt'=>'literal percent',
+    'Å.txt'=>'unicode',
+    'virtual/data.bin'=>'implicit parent',
+    '00'=>'double zero',
+    '0'=>'zero',
+];
+// Prefix marker, exact directory markers, and exact file keys only.
+$treeCleanup = array_merge(array_map('strval',array_keys($treeFiles)),array_map(static fn(string $dir): string=>$dir.'/',$treeDirectories),['']);
 try {
     $dir->create();
     check($dir->exists());
@@ -137,13 +152,66 @@ try {
     check(iterator_to_array($implicit->getIterator(),false) === []);
     $implicit->delete();
     check(!$implicit->exists());
+
+    // A real provider must preserve byte-distinct names through the same
+    // serializer, LIST encoding and pagination used by the adapter.
+    $client->putObject(['Bucket'=>$bucket,'Key'=>$prefix.'/','Body'=>'']);
+    $fs->directory('mix+% space/sub?')->create(true);
+    $fs->directory('mix+% space/empty')->create();
+    foreach ($treeFiles as $key=>$bytes) {
+        $key=(string)$key;
+        if ($key==='virtual/data.bin') {
+            $client->putObject(['Bucket'=>$bucket,'Key'=>$prefix.'/'.$key,'Body'=>$bytes]);
+        } else {
+            $fs->file($key)->write($bytes);
+        }
+        check($fs->file($key)->read()===$bytes);
+        check($fs->file($key)->metadata()->size===strlen($bytes));
+    }
+    $expectedDirectories=array_merge($treeDirectories,['virtual']);
+    sort($expectedDirectories,SORT_STRING);
+    $expectedFiles=array_map('strval',array_keys($treeFiles));
+    sort($expectedFiles,SORT_STRING);
+    $expectedAll=array_merge($expectedDirectories,$expectedFiles);
+    sort($expectedAll,SORT_STRING);
+    $expectedDirect=array_values(array_filter($expectedAll,static fn(string $key): bool=>!str_contains($key,'/')));
+    $collect=static function(iterable $entries,bool $ordered=true): array {
+        $paths=[];
+        foreach ($entries as $entry) $paths[]=$entry->path->value;
+        if ($ordered) sort($paths,SORT_STRING);
+        return $paths;
+    };
+    foreach ([1,2,1000] as $pageSize) {
+        $view=new S3Filesystem($client,new S3Config($bucket,$prefix,pageSize:$pageSize));
+        $iter=$view->root->getIterator();
+        check($collect($iter)===$expectedDirect);
+        $recursive=$iter->withMode(DirectoryTraversalMode::Recursive);
+        check($collect($recursive)===$expectedAll);
+        check($collect($recursive->files())===$expectedFiles);
+        check($collect($recursive->directories())===$expectedDirectories);
+        check($collect($recursive->withMaxDepth(1))===$expectedDirect);
+        $bfs=$collect($recursive->withOrder(DirectoryTraversalOrder::BreadthFirst),false);
+        $depths=array_map(static fn(string $key): int=>substr_count($key,'/'),$bfs);
+        $sortedDepths=$depths; sort($sortedDepths,SORT_NUMERIC);
+        check($depths===$sortedDepths);
+        check($collect($recursive->withOrder(DirectoryTraversalOrder::BreadthFirst))===$expectedAll);
+        check($collect($recursive->prune(static fn($directory): bool=>$directory->path->value==='mix+% space'))===array_values(array_filter($expectedAll,static fn(string $key): bool=>!str_starts_with($key,'mix+% space/'))));
+        check($collect($recursive->withLimit(0))===[]);
+    }
+    // Read back a physical name independently to detect an aliased key.
+    foreach ($treeFiles as $key=>$bytes) {
+        $result=$client->getObject(['Bucket'=>$bucket,'Key'=>$prefix.'/'.(string)$key]);
+        try { check($result['Body']->getContents()===$bytes); }
+        finally { $result['Body']->close(); }
+    }
+    echo "Live nested listing and literal-key parity passed (3 page sizes, DFS/BFS)\n";
 } catch (\Throwable $failure) {
     $testFailure = $failure;
     throw $failure;
 } finally {
     // Attempt every exact-key cleanup; do not mask the primary test failure.
     $cleanupFailure = null;
-    foreach (['dir/x%2F-å.bin','dir/large','dir/empty','dir/','implicit/child','implicit/'] as $key) {
+    foreach (array_merge(['dir/x%2F-å.bin','dir/large','dir/empty','dir/','implicit/child','implicit/'],$treeCleanup) as $key) {
         try { $client->deleteObject(['Bucket'=>$bucket,'Key'=>$prefix.'/'.$key]); }
         catch (\Throwable $failure) { $cleanupFailure ??= $failure; }
     }

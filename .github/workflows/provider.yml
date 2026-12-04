@@ -19,11 +19,19 @@ jobs:
   minio:
     runs-on: ubuntu-latest
     timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - php: '8.4'
+            sdk: minimum
+          - php: '8.5'
+            sdk: latest
     steps:
       - uses: actions/checkout@v4
       - uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.5'
+          php-version: ${{ matrix.php }}
           tools: composer:v2
           coverage: none
       - name: Pin reviewed development core
@@ -32,6 +40,9 @@ jobs:
           git -C .ci/filesystem checkout --detach d9cad7446597a301579299b76ff5f6ba3a69a6bd
           composer config repositories.filesystem '{"type":"path","url":".ci/filesystem","options":{"versions":{"componenta/filesystem":"1.0.x-dev"},"symlink":false}}'
           composer require 'componenta/filesystem:1.0.x-dev' --no-update
+      - name: Pin minimum supported SDK
+        if: matrix.sdk == 'minimum'
+        run: composer require 'aws/aws-sdk-php:3.371.4' --no-update
       - run: composer install --no-interaction --prefer-dist
       - run: composer audit --no-interaction
       - name: Live MinIO compatibility test (historical release, local-only)
