@@ -4,6 +4,8 @@ require __DIR__ . '/../vendor/autoload.php';
 use Aws\S3\S3Client;
 use Componenta\Filesystem\S3\{S3Config,S3Filesystem};
 use Componenta\Filesystem\FileReadMode;
+use Componenta\Filesystem\Exception\SizeLimitExceededException;
+use GuzzleHttp\Psr7\Utils;
 $bucket = getenv('S3_TEST_BUCKET');
 if (!$bucket) throw new RuntimeException('Set S3_TEST_BUCKET to a disposable general-purpose bucket.');
 $endpoint = getenv('S3_TEST_ENDPOINT');
@@ -16,6 +18,7 @@ $dir = $fs->directory('dir');
 $file = $dir->file('x%2F-å.bin');
 $large = $dir->file('large');
 function check(bool $ok): void { if (!$ok) throw new RuntimeException('S3 integration assertion failed.'); }
+$testFailure = null;
 try {
     $dir->create();
     check($dir->exists());
@@ -26,9 +29,62 @@ try {
     check($file->readRange(0,0) === '');
     check($file->metadata()->size === 8);
     check(iterator_to_array($file->getIterator()->withMode(FileReadMode::Chunks)->withChunkSize(3), false) === ['abc', "\x00de", "f\n"]);
+    // A caller-owned stream is consumed from its current position and remains open.
+    $borrowed = Utils::streamFor("skipabc\x00def\n");
+    try {
+        check($borrowed->read(4) === 'skip');
+        $file->writeStream($borrowed, 8);
+        check($borrowed->isReadable());
+        check($borrowed->eof());
+    } finally { $borrowed->close(); }
+    check($file->read() === "abc\x00def\n");
+    try {
+        $file->read(7);
+        throw new RuntimeException('Read byte limit was not enforced.');
+    } catch (SizeLimitExceededException) {}
+    $empty = $dir->file('empty');
+    $empty->write('');
+    check($empty->exists());
+    check($empty->metadata()->size === 0);
+    check($empty->read() === '');
+    check($empty->readRange(0, 1) === '');
+    $empty->delete();
+    check(!$empty->exists());
+
     $content = str_repeat('0123456789', 900000);
     $large->write($content);
     check(hash('sha256', $large->read()) === hash('sha256', $content));
+    $borrowed = Utils::streamFor('skip'.$content);
+    try {
+        check($borrowed->read(4) === 'skip');
+        $large->writeStream($borrowed, strlen($content));
+        check($borrowed->isReadable());
+        check($borrowed->eof());
+    } finally { $borrowed->close(); }
+    check(hash('sha256', $large->read()) === hash('sha256', $content));
+
+    // Overflow discovered after two full parts must abort, not replace the old object.
+    $partBytes = $fs->config->partBytes;
+    $oversize = Utils::streamFor(str_repeat('x', 2 * $partBytes + 1));
+    try {
+        try {
+            $large->writeStream($oversize, 2 * $partBytes);
+            throw new RuntimeException('Multipart byte limit was not enforced.');
+        } catch (SizeLimitExceededException) {}
+        check($oversize->isReadable());
+    } finally { $oversize->close(); }
+    check(hash('sha256', $large->read()) === hash('sha256', $content));
+    $uploads = $client->listMultipartUploads(['Bucket'=>$bucket,'Prefix'=>$prefix.'/']);
+    check(($uploads['Uploads'] ?? []) === []);
+    check(!$uploads['IsTruncated']);
+
+    // The signed URL is used only against this disposable test object.
+    $http = new \GuzzleHttp\Client(['allow_redirects'=>false,'connect_timeout'=>5,'timeout'=>20]);
+    $signed = $http->get($file->presignedReadUrl(new DateTimeImmutable('+5 minutes')));
+    try {
+        check($signed->getStatusCode() === 200);
+        check($signed->getBody()->getContents() === "abc\x00def\n");
+    } finally { $signed->getBody()->close(); }
     check(count(iterator_to_array($dir->getIterator(), false)) === 2);
     check(count(iterator_to_array($fs->root->getIterator(), false)) === 1);
     check(iterator_to_array($fs->root->getIterator()->withLimit(0),false) === []);
@@ -46,8 +102,19 @@ try {
     check(iterator_to_array($implicit->getIterator(),false) === []);
     $implicit->delete();
     check(!$implicit->exists());
+} catch (\Throwable $failure) {
+    $testFailure = $failure;
+    throw $failure;
 } finally {
-    // Cleanup only exact object keys in the random test prefix.
-    foreach (['dir/x%2F-å.bin','dir/large','dir/','implicit/child','implicit/'] as $key) $client->deleteObject(['Bucket'=>$bucket,'Key'=>$prefix.'/'.$key]);
+    // Attempt every exact-key cleanup; do not mask the primary test failure.
+    $cleanupFailure = null;
+    foreach (['dir/x%2F-å.bin','dir/large','dir/empty','dir/','implicit/child','implicit/'] as $key) {
+        try { $client->deleteObject(['Bucket'=>$bucket,'Key'=>$prefix.'/'.$key]); }
+        catch (\Throwable $failure) { $cleanupFailure ??= $failure; }
+    }
+    if ($cleanupFailure !== null) {
+        if ($testFailure === null) throw new RuntimeException('Integration cleanup failed.', previous: $cleanupFailure);
+        fwrite(STDERR, "Integration cleanup also failed; inspect the disposable test bucket.\n");
+    }
 }
 echo "S3 integration tests passed\n";
