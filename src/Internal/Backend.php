@@ -61,7 +61,7 @@ final readonly class Backend
             throw new ReadException('S3 HEAD failed.', previous: $e);
         } catch (\Exception $e) { throw new ReadException('S3 HEAD failed.', previous: $e); }
         if (self::status($head) !== 200) throw new ReadException('Unexpected S3 HEAD response status.');
-        self::length($head['ContentLength']);
+        self::contentLength($head);
         return $head;
     }
     /**
@@ -118,7 +118,7 @@ final readonly class Backend
                 if ($previousObject !== null && strcmp($key, $previousObject) <= 0) throw new ReadException('S3 object listing is not byte-ordered.');
                 $previousObject = $key;
                 $seen[$key] = true;
-                $objects[] = ['key' => $key, 'size' => self::length($item['Size'] ?? null)];
+                $objects[] = ['key' => $key, 'size' => self::listingSize($item['Size'] ?? null)];
             }
             $previousPrefix = null;
             foreach ($prefixes as $item) {
@@ -172,6 +172,36 @@ final readonly class Backend
         if (!is_int($size) || $size < 0) throw new ReadException('Invalid S3 object size.');
         return $size;
     }
+    /** The SDK REST-XML parser exposes long values as decimal strings. */
+    private static function listingSize(mixed $size): int
+    {
+        if (is_int($size)) return self::length($size);
+        if (!is_string($size) || $size === '' || strspn($size, '0123456789') !== strlen($size)) {
+            throw new ReadException('Invalid S3 decimal object size.');
+        }
+        $digits = ltrim($size, '0');
+        if ($digits === '') return 0;
+        $maximum = (string) PHP_INT_MAX;
+        if (strlen($digits) > strlen($maximum)
+            || (strlen($digits) === strlen($maximum) && strcmp($digits, $maximum) > 0)) {
+            throw new ReadException('S3 object size exceeds integer bounds.');
+        }
+        return (int) $digits;
+    }
+    /** The SDK casts long HTTP headers to int. Validate its raw header when available. */
+    private static function contentLength(ResultInterface $result): int
+    {
+        $length = self::length($result['ContentLength']);
+        $metadata = $result['@metadata'];
+        $headers = is_array($metadata) ? ($metadata['headers'] ?? null) : null;
+        if (is_array($headers) && array_key_exists('content-length', $headers)) {
+            $raw = $headers['content-length'];
+            if (!is_string($raw) || self::listingSize($raw) !== $length) {
+                throw new ReadException('Invalid or inconsistent S3 Content-Length header.');
+            }
+        }
+        return $length;
+    }
     /** @return array{CheckedStream, ?string} */
     public function get(string $key, ?string $range = null): array
     {
@@ -198,7 +228,7 @@ final readonly class Backend
         $body = $result['Body'];
         if (!$body instanceof StreamInterface) throw new ReadException('S3 response contains no readable stream.');
         try {
-            $size = self::length($result['ContentLength']);
+            $size = self::contentLength($result);
             if (!$body->isReadable()) throw new ReadException('S3 response stream is not readable.');
             // HTTP streams are often not seekable and fstat may report a meaningless zero.
             // A seekable, sized body must match its declared framing and start position.

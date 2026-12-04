@@ -553,3 +553,27 @@ equal($input->isReadable(),true); equal($input->tell(),11); $input->close();
 $input=Utils::streamFor(''); $fs->file('foo')->writeStream($input,0);
 equal($input->isReadable(),true); $input->close(); equal(count($handler),0);
 echo "Adapter string/stream upload boundary tests passed\n";
+
+ 
+// Long XML sizes are strings in the real SDK, not necessarily native integers.
+foreach (['0','0003','3','9223372036854775807'] as $size) {
+    [$fs,$handler] = mock([page([['Key'=>'foo','Size'=>$size]])]);
+    equal(array_map(static fn($entry)=>$entry->name,iterator_to_array($fs->root->getIterator(),false)),['foo']);
+    equal(count($handler),0);
+}
+foreach (['','-1','1e3','1.5','+2',' 1','9223372036854775808',true,1.0,null] as $size) {
+    [$fs,$handler] = mock([page([['Key'=>'foo','Size'=>$size]])]);
+    throws(ReadException::class,fn()=>iterator_to_array($fs->root->getIterator(),false));
+    equal(count($handler),0);
+}
+foreach (['bad','1e3','9223372036854775808','2','3, 3'] as $raw) {
+    [$fs,$handler] = mock([new Result(['ContentLength'=>3,'@metadata'=>['statusCode'=>200,'headers'=>['content-length'=>$raw]]])]);
+    throws(ReadException::class,fn()=> $fs->file('foo')->exists());
+    equal(count($handler),0);
+    $body=Utils::streamFor('abc');
+    [$fs,$handler] = mock([head(3),page(),new Result(['Body'=>$body,'ContentLength'=>3,'@metadata'=>['statusCode'=>200,'headers'=>['content-length'=>$raw]]])]);
+    throws(ReadException::class,fn()=> $fs->file('foo')->read());
+    equal($body->isReadable(),false);
+    equal(count($handler),0);
+}
+echo "SDK decimal size and raw framing regression tests passed\n";

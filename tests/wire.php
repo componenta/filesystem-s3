@@ -158,3 +158,18 @@ checkWire(isset($query['X-Amz-Signature']) && preg_match('/^[0-9a-f]{64}$/D',$qu
 checkWire(isset($query['X-Amz-Expires']) && (int)$query['X-Amz-Expires']>0 && (int)$query['X-Amz-Expires']<=300,'Presigned URL expiration is invalid.');
 checkWire($requests===[],'Signing made a network request.');
 echo "HTTP range, status and presigned URL tests passed\n";
+
+ 
+// A REST-XML long Size is parsed as text by the SDK. Reject malformed or
+// overflowing sizes at the adapter boundary, not by a saturating cast.
+foreach (['-1','1e3','1.5','9223372036854775808'] as $badSize) {
+    $responses=[listing('', '<Contents><Key>bad</Key><Size>'.$badSize.'</Size></Contents>', 1000, true)];
+    $requests=[];
+    try { iterator_to_array($fs->root->getIterator(),false); throw new RuntimeException('Invalid XML long size accepted.'); }
+    catch (\Componenta\Filesystem\Exception\ReadException) { checkWire(count($requests)===1,'Invalid XML size permitted further requests.'); }
+}
+$responses=[new Response(200,['Content-Length'=>'not-a-number'])];
+$requests=[];
+try { $fs->file('bad')->exists(); throw new RuntimeException('Malformed HEAD Content-Length accepted.'); }
+catch (\Componenta\Filesystem\Exception\ReadException) { checkWire(count($requests)===1,'Malformed HEAD permitted further requests.'); }
+echo "SDK wire decimal size and framing tests passed\n";
