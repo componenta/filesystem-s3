@@ -36,6 +36,8 @@ jobs:
           php-version: ${{ matrix.php }}
           tools: composer:v2
           coverage: none
+      - name: Validate published package manifest
+        run: composer validate --strict --no-check-lock
       - name: Pin reviewed development core
         run: |
           git clone https://github.com/componenta/filesystem.git .ci/filesystem
