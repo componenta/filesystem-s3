@@ -17,6 +17,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+env:
+  FILESYSTEM_CORE_TAG: v1.0.0
+  FILESYSTEM_CORE_SHA: c11c359a59d4e20e44c5c9276aa858d88c603ac3
 jobs:
   minio:
     runs-on: ubuntu-latest
@@ -38,16 +41,19 @@ jobs:
           coverage: none
       - name: Validate published package manifest
         run: composer validate --strict --no-check-lock
-      - name: Pin reviewed development core
+      - name: Install published Filesystem core and SDK
+        shell: bash
+        env:
+          SDK_PROFILE: ${{ matrix.sdk }}
         run: |
-          git clone https://github.com/componenta/filesystem.git .ci/filesystem
-          git -C .ci/filesystem checkout --detach d9cad7446597a301579299b76ff5f6ba3a69a6bd
-          composer config repositories.filesystem '{"type":"path","url":".ci/filesystem","options":{"versions":{"componenta/filesystem":"1.0.x-dev"},"symlink":false}}'
-          composer require 'componenta/filesystem:1.0.x-dev' --no-update
-      - name: Pin minimum supported SDK
-        if: matrix.sdk == 'minimum'
-        run: composer require 'aws/aws-sdk-php:3.371.4' --no-update
-      - run: composer install --no-interaction --prefer-dist
+          composer config repositories.filesystem git https://github.com/componenta/filesystem.git
+          constraints=(--with "componenta/filesystem:$FILESYSTEM_CORE_TAG")
+          if [ "$SDK_PROFILE" = minimum ]; then
+            constraints+=(--with 'aws/aws-sdk-php:3.371.4')
+          fi
+          composer update "${constraints[@]}" --no-interaction --prefer-dist --no-progress
+          composer show componenta/filesystem --format=json |
+            jq -e --arg tag "$FILESYSTEM_CORE_TAG" --arg sha "$FILESYSTEM_CORE_SHA" '.versions == [$tag] and .source.reference == $sha'
       - run: composer audit --no-interaction
       - name: Live MinIO compatibility test (historical release, local-only)
         shell: bash

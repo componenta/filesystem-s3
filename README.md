@@ -4,15 +4,15 @@ Development preview for PHP 8.4+ (64-bit), using the AWS SDK for PHP v3. This is
 
 ## Installation and development status
 
-The production manifest targets `componenta/filesystem:^1.0` and `aws/aws-sdk-php:^3.371.4`. Stable release availability has not been verified. This implementation was compared with the core's `main` commit `d9cad7446597a301579299b76ff5f6ba3a69a6bd`. For development with that unreleased core, the application/root project must explicitly permit the VCS development dependency. Example for a checkout of this adapter:
+The production manifest targets `componenta/filesystem:^1.0` and `aws/aws-sdk-php:^3.371.4`. While [Filesystem 1.0.0](https://github.com/componenta/filesystem/releases/tag/v1.0.0) is absent from Packagist, configure its GitHub repository in the application or adapter checkout that owns the Composer manifest:
 
 ```sh
-composer config repositories.filesystem vcs https://github.com/componenta/filesystem.git
-composer require 'componenta/filesystem:dev-main#d9cad7446597a301579299b76ff5f6ba3a69a6bd'
+composer config repositories.filesystem git https://github.com/componenta/filesystem.git
+composer update --with 'componenta/filesystem:v1.0.0'
 composer test
 ```
 
-This changes the checkout's root manifest; do not publish a development override as a stable requirement. For reproducible CI, clone that exact core commit and use a root-only path repository, as in the supplied workflow. No provider compatibility or SDK test result is implied by installing the package.
+Both CI workflows install that published tag with Composer and verify its installed revision. The minimum SDK profile also selects AWS SDK 3.371.4. The application's Composer lock records the versions it resolved.
 
 ## Usage
 
