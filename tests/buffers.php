@@ -124,6 +124,21 @@ throws(ReadException::class,fn()=> $checked->read(3));
 throws(ReadException::class,fn()=> $checked->eof()); $checked->close();
 $checked = new CheckedStream(Utils::streamFor(''),0,base64_encode(hash('crc32b','',true)));
 equal($checked->eof(),true); $checked->close();
+// Only complete earlier blocks are visible when final CRC verification fails.
+$raw = new FaultStream(Utils::streamFor('abcd'), failClose: true, maxRead: 1);
+$checked = new CheckedStream($raw, 4, base64_encode(hash('crc32b', 'abce', true)));
+$chunks = ReadBuffer::chunks(fn() => $checked, 2, 4);
+equal($chunks->current(), 'ab');
+try {
+    $chunks->next();
+    throw new RuntimeException('Expected final read and cleanup failure.');
+} catch (ReadCleanupException $e) {
+    equal($e->readFailure instanceof ReadException, true);
+    equal($e->readFailure->getMessage(), 'S3 response CRC32 does not match the advertised full-object checksum.');
+    equal($e->getPrevious()->getMessage(), 'injected close');
+}
+equal($raw->closeCalls, 1);
+
 // Randomized differential check: binary data, position, exact bounds, arbitrary chunk lengths.
 mt_srand(921873);
 for ($i=0;$i<500;$i++) {

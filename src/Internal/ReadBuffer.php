@@ -5,6 +5,10 @@ namespace Componenta\Filesystem\S3\Internal;
 use Componenta\Filesystem\Exception\ReadException;
 use Componenta\Filesystem\Exception\ReadCleanupException;
 use Componenta\Filesystem\Exception\SizeLimitExceededException;
+use Componenta\Stdlib\Exception\StreamReadException;
+use Componenta\Stdlib\Exception\StreamSizeLimitException;
+use Componenta\Stdlib\StreamReader;
+use Componenta\Stdlib\StreamReadMode;
 use Psr\Http\Message\StreamInterface;
 
 /** @internal */
@@ -49,35 +53,28 @@ final class ReadBuffer
             try { $stream->close(); } catch (\Throwable $e) { throw new ReadCleanupException($e, $failure); }
         }
     }
-    /** @phpstan-impure Stream EOF may change after a read. */
-    private static function eof(StreamInterface $stream): bool
-    {
-        return $stream->eof();
-    }
     /** @return \Generator<int, string> */
     private static function rawChunks(StreamInterface $stream, int $chunkBytes, ?int $maxBytes): \Generator
     {
         $size = $stream->getSize();
-        if ($maxBytes !== null && $size !== null && $size > $maxBytes) throw new SizeLimitExceededException('S3 object exceeds read limit.');
-        $total = 0;
-        $buffer = '';
-        while (!self::eof($stream)) {
-            $length = min(65536, $chunkBytes - strlen($buffer));
-            if ($maxBytes !== null) {
-                $remaining = $maxBytes - $total;
-                if ($remaining < $length) $length = $remaining + 1;
-            }
-            $bytes = $stream->read($length);
-            $count = strlen($bytes);
-            if ($count === 0 && self::eof($stream)) break;
-            if ($count === 0 || $count > $length) throw new ReadException('Invalid response stream progress.');
-            if ($maxBytes !== null && $count > $maxBytes - $total) throw new SizeLimitExceededException('S3 object exceeds read limit.');
-            $total += $count;
-            $buffer .= $bytes;
-            if (strlen($buffer) === $chunkBytes) { yield $buffer; $buffer = ''; }
+        if ($maxBytes !== null && $size !== null && $size > $maxBytes) {
+            throw new SizeLimitExceededException('S3 object exceeds read limit.');
         }
-        if ($buffer !== '') yield $buffer;
+
+        try {
+            yield from StreamReader::readChunks($stream, $chunkBytes, $maxBytes, StreamReadMode::Consume);
+        } catch (StreamSizeLimitException) {
+            throw new SizeLimitExceededException('S3 object exceeds read limit.');
+        } catch (StreamReadException $failure) {
+            $cause = $failure->getPrevious();
+            if ($cause instanceof ReadException) {
+                throw $cause;
+            }
+
+            throw new ReadException('Invalid response stream progress.', previous: $cause);
+        }
     }
+
     /**
      * @param iterable<string> $chunks
      * @return \Generator<int, string>
