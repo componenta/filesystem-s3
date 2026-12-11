@@ -29,7 +29,7 @@ jobs:
         run: |
           constraints=(--with "componenta/filesystem:$FILESYSTEM_CORE_TAG")
           if [ "$SDK_PROFILE" = minimum ]; then
-            constraints+=(--with 'aws/aws-sdk-php:3.371.4')
+            constraints+=(--with 'aws/aws-sdk-php:3.383.1')
           fi
           composer update "${constraints[@]}" --no-interaction --prefer-dist --no-progress
           composer show componenta/filesystem --format=json |
