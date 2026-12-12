@@ -7,6 +7,7 @@ on:
       - 'tests/provider-listing.php'
       - 'composer.json'
       - '.github/workflows/provider.yml'
+      - '.github/ci/pin-stream-readers.sh'
   pull_request:
     paths:
       - 'src/**'
@@ -14,6 +15,7 @@ on:
       - 'tests/provider-listing.php'
       - 'composer.json'
       - '.github/workflows/provider.yml'
+      - '.github/ci/pin-stream-readers.sh'
   workflow_dispatch:
 permissions:
   contents: read
@@ -41,6 +43,7 @@ jobs:
           coverage: none
       - name: Validate published package manifest
         run: composer validate --strict --no-check-lock
+      - run: bash .github/ci/pin-stream-readers.sh configure
       - name: Install published Filesystem core and SDK
         shell: bash
         env:
@@ -53,6 +56,7 @@ jobs:
           composer update "${constraints[@]}" --no-interaction --prefer-dist --no-progress
           composer show componenta/filesystem --format=json |
             jq -e --arg tag "$FILESYSTEM_CORE_TAG" --arg sha "$FILESYSTEM_CORE_SHA" '.versions == [$tag] and .source.reference == $sha'
+      - run: bash .github/ci/pin-stream-readers.sh verify
       - run: composer audit --no-interaction
       - name: Live MinIO compatibility test (historical release, local-only)
         shell: bash

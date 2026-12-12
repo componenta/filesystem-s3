@@ -22,6 +22,7 @@ jobs:
           coverage: none
       - name: Validate published package manifest
         run: composer validate --strict --no-check-lock
+      - run: bash .github/ci/pin-stream-readers.sh configure
       - name: Install published Filesystem core and SDK
         shell: bash
         env:
@@ -34,6 +35,7 @@ jobs:
           composer update "${constraints[@]}" --no-interaction --prefer-dist --no-progress
           composer show componenta/filesystem --format=json |
             jq -e --arg tag "$FILESYSTEM_CORE_TAG" --arg sha "$FILESYSTEM_CORE_SHA" '.versions == [$tag] and .source.reference == $sha'
+      - run: bash .github/ci/pin-stream-readers.sh verify
       - run: composer audit --no-interaction
       - run: find src tests -name '*.php' -print0 | xargs -0 -n1 php -l
       - run: composer test
