@@ -56,9 +56,11 @@ $buffer = new CheckedStream(Utils::streamFor('abcdefg'), 7);
 equal(iterator_to_array(ReadBuffer::chunks(fn() => $buffer, 3, 7)), ['abc', 'def', 'g']);
 equal($buffer->isReadable(), false);
 throws(SizeLimitExceededException::class, fn() => iterator_to_array(ReadBuffer::chunks(fn() => new CheckedStream(Utils::streamFor('ab'), 2), 3, 1)));
-equal(iterator_to_array(ReadBuffer::lines(["ab\r", "\n\n", 'cd'], 4)), ["ab\r\n", "\n", 'cd']);
-throws(SizeLimitExceededException::class, fn() => iterator_to_array(ReadBuffer::lines(['ab','cd'], 3)));
-equal(iterator_to_array(ReadBuffer::lines([], 1)), []);
+$line = str_repeat('a', 65_535) . "\r\n";
+$body = Utils::streamFor($line . "\ncd");
+equal(iterator_to_array(ReadBuffer::readLines(fn() => $body, 65_537, null)), [$line, "\n", 'cd']);
+throws(SizeLimitExceededException::class, fn() => iterator_to_array(ReadBuffer::readLines(fn() => Utils::streamFor('abcd'), 3, null)));
+equal(iterator_to_array(ReadBuffer::readLines(fn() => Utils::streamFor(''), 1, null)), []);
 /** A fault-injecting PSR-7 stream, independent of concrete SDK internals. */
 final class FaultStream implements StreamInterface {
     public function __construct(private StreamInterface $inner, private bool $failClose = false, private bool $failEof = false, private ?int $maxRead = null, private bool $stall = false, private bool $failDetach = false) {}

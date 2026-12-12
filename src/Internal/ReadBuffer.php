@@ -9,6 +9,7 @@ use Componenta\Stdlib\Exception\StreamReadException;
 use Componenta\Stdlib\Exception\StreamSizeLimitException;
 use Componenta\Stdlib\StreamReader;
 use Componenta\Stdlib\StreamReadMode;
+use Componenta\Stdlib\StreamReadOperations;
 use Psr\Http\Message\StreamInterface;
 
 /** @internal */
@@ -32,8 +33,19 @@ final class ReadBuffer
         self::validateLimits($maxLineBytes, $maxBytes);
         // Both the line parser and chunk reader run inside the SAME ownership boundary.
         // If a line limit fails and closing also fails, preserve both errors.
-        yield from self::owned($open, static fn (StreamInterface $stream): iterable => self::lines(self::rawChunks($stream, 65536, $maxBytes), $maxLineBytes));
+        $split = static function (StreamInterface $stream) use ($maxLineBytes, $maxBytes): \Generator {
+            return StreamReadOperations::lines(
+                self::rawChunks($stream, StreamReadOperations::CHUNK_BYTES, $maxBytes),
+                $maxLineBytes,
+                static fn (int $limit): SizeLimitExceededException => new SizeLimitExceededException('Line exceeds read limit.'),
+            );
+        };
+        yield from self::owned($open, $split);
     }
+    /**
+     * @phpstan-assert positive-int $chunkBytes
+     * @phpstan-assert non-negative-int|null $maxBytes
+     */
     private static function validateLimits(int $chunkBytes, ?int $maxBytes): void
     {
         if ($chunkBytes < 1 || ($maxBytes !== null && $maxBytes < 0)) throw new \InvalidArgumentException('Invalid read limits.');
@@ -73,28 +85,5 @@ final class ReadBuffer
 
             throw new ReadException('Invalid response stream progress.', previous: $cause);
         }
-    }
-
-    /**
-     * @param iterable<string> $chunks
-     * @return \Generator<int, string>
-     */
-    public static function lines(iterable $chunks, int $maxLineBytes): \Generator
-    {
-        if ($maxLineBytes < 1) throw new \InvalidArgumentException('Invalid line limit.');
-        $line = '';
-        foreach ($chunks as $chunk) {
-            $offset = 0;
-            $size = strlen($chunk);
-            while ($offset < $size) {
-                $end = strpos($chunk, "\n", $offset);
-                $length = $end === false ? $size - $offset : $end - $offset + 1;
-                if ($length > $maxLineBytes - strlen($line)) throw new SizeLimitExceededException('Line exceeds read limit.');
-                $line .= substr($chunk, $offset, $length);
-                $offset += $length;
-                if ($end !== false) { yield $line; $line = ''; }
-            }
-        }
-        if ($line !== '') yield $line;
     }
 }

@@ -6,7 +6,8 @@
   "require": {
     "php": "^8.4",
     "componenta/filesystem": "^1.0",
-        "componenta/stream-reader": "^1.1.1",
+        "componenta/resource-stream-reader": "^2.0",
+    "componenta/stream-reader": "^1.2",
     "aws/aws-sdk-php": "^3.383.1",
     "psr/http-message": "^2.0"
   },
