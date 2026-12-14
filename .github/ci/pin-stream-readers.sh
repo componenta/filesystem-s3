@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-branch='refactor/shared-stream-read-operations'
+branch='refactor/shared-contracts-20261212'
 if [[ "${GITHUB_REF:-}" != "refs/heads/$branch" && "${GITHUB_HEAD_REF:-}" != "$branch" ]]; then
     exit 0
 fi
