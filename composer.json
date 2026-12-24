@@ -5,7 +5,7 @@
   "license": "MIT",
   "require": {
     "php": "^8.4",
-    "componenta/filesystem": "^1.0",
+    "componenta/filesystem": "^1.0.1",
         "componenta/resource-stream-reader": "^2.0",
     "componenta/stream-reader": "^1.2",
     "aws/aws-sdk-php": "^3.383.1",
@@ -18,7 +18,8 @@
   },
   "extra": {
     "branch-alias": {
-      "dev-main": "1.0.x-dev"
+      "dev-main": "1.0.x-dev",
+      "dev-dev": "1.0.x-dev"
     }
   },
   "scripts": {

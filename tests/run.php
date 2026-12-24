@@ -559,6 +559,26 @@ equal($input->isReadable(),true); equal($input->tell(),11); $input->close();
 [$fs,$handler]=mock([page(),written('')]);
 $input=Utils::streamFor(''); $fs->file('foo')->writeStream($input,0);
 equal($input->isReadable(),true); $input->close(); equal(count($handler),0);
+// Short, forward-only reads must still produce full parts except for the tail.
+$input = Utils::streamFor('skip'.$part."\0end");
+$input->seek(4);
+$borrowed = new FaultStream(new \GuzzleHttp\Psr7\NoSeekStream($input), maxRead: 8191);
+[$fs,$handler] = mock([page(),new Result(['UploadId'=>'u']),written($part,'one'),written("\0end",'two'),
+    new Result(['ETag'=>'complete','ChecksumCRC32'=>crc($part."\0end"),'ChecksumType'=>'FULL_OBJECT'])]);
+$fs->file('binary')->writeStream($borrowed, strlen($part)+4);
+equal($handler->getLastCommand()->getName(), 'CompleteMultipartUpload');
+equal($handler->getLastCommand()['MpuObjectSize'], strlen($part)+4);
+equal($borrowed->closeCalls, 0);
+equal($borrowed->eof(), true);
+$borrowed->close();
+
+// A limit violation consumes just the first excess byte and cannot publish a prefix.
+$input = Utils::streamFor('abcdef');
+[$fs,$handler] = mock([page()]);
+throws(SizeLimitExceededException::class, fn() => $fs->file('binary')->writeStream($input, 3));
+equal($input->getContents(), 'ef');
+equal($handler->getLastCommand()->getName(), 'ListObjectsV2');
+$input->close();
 echo "Adapter string/stream upload boundary tests passed\n";
 
  
