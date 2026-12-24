@@ -4,11 +4,10 @@ Development preview for PHP 8.4+ (64-bit), using the AWS SDK for PHP v3. This is
 
 ## Installation and development status
 
-The production manifest targets `componenta/filesystem:^1.0.1` and `aws/aws-sdk-php:^3.383.1`. While [Filesystem 1.0.0](https://github.com/componenta/filesystem/releases/tag/v1.0.0) is absent from Packagist, configure its GitHub repository in the application or adapter checkout that owns the Composer manifest:
+The production manifest targets `componenta/filesystem:^1.0.1` and `aws/aws-sdk-php:^3.383.1`. To test the adapter against [Filesystem 1.0.1](https://github.com/componenta/filesystem/releases/tag/v1.0.1), run these commands in the adapter checkout.
 
 ```sh
-composer config repositories.filesystem git https://github.com/componenta/filesystem.git
-composer update --with 'componenta/filesystem:v1.0.0'
+composer update --with 'componenta/filesystem:v1.0.1'
 composer test
 ```
 

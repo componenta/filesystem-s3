@@ -3,7 +3,7 @@ on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
 env:
-  FILESYSTEM_CORE_TAG: v1.0.0
+  FILESYSTEM_CORE_TAG: v1.0.1
   FILESYSTEM_CORE_SHA: 67ce55e8aa72bdec9fcbad6a24ac30365b5a7ce4
 jobs:
   tests:
