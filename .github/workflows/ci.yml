@@ -4,7 +4,7 @@ permissions:
   contents: read
 env:
   FILESYSTEM_CORE_TAG: v1.0.0
-  FILESYSTEM_CORE_SHA: c11c359a59d4e20e44c5c9276aa858d88c603ac3
+  FILESYSTEM_CORE_SHA: 67ce55e8aa72bdec9fcbad6a24ac30365b5a7ce4
 jobs:
   tests:
     runs-on: ubuntu-latest

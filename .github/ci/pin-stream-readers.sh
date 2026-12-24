@@ -6,8 +6,8 @@ if [[ "${GITHUB_REF:-}" != "refs/heads/$branch" && "${GITHUB_HEAD_REF:-}" != "$b
     exit 0
 fi
 
-readonly resource_reader_sha='cbc194e1835ebbd27543b27f6b665396fa636bae'
-readonly stream_reader_sha='5fca17cd8b762a03548014ca6975983b2e2d3211'
+readonly resource_reader_sha='d238c1754baca076cd9b6818ebbb3010167a6bc4'
+readonly stream_reader_sha='c948f904a155c02ddc445e2ea06d5db8f72a4423'
 
 configure_reader() {
     local package=$1 sha=$2 version=$3 repository
